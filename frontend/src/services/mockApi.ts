@@ -23,6 +23,7 @@ import {
   USERNAME_MAX_LENGTH,
   checkAttachment,
 } from '../types/messaging';
+import { dueAtProblem } from '../utils/chores';
 import { sortMembers } from '../utils/members';
 
 const FAKE_NETWORK_DELAY_MS = 250;
@@ -63,8 +64,17 @@ houses.set('DEMO12', {
       createdBy: 'Austin ligmarche',
       createdAt: new Date().toISOString(),
       items: [
-        { id: 'seed-item-1', text: 'Take out the trash', isDone: false, doneBy: null, doneAt: null, createdAt: new Date().toISOString() },
-        { id: 'seed-item-2', text: 'Wipe the counters', isDone: true, doneBy: 'Austin ligmarche', doneAt: new Date().toISOString(), createdAt: new Date().toISOString() },
+        {
+          id: 'seed-item-1',
+          text: 'Take out the trash',
+          isDone: false,
+          doneBy: null,
+          doneAt: null,
+          createdAt: new Date().toISOString(),
+          // Due tomorrow at 8 PM, so the sample shows what a due time looks like.
+          dueAt: new Date(new Date().setHours(44, 0, 0, 0)).toISOString(),
+        },
+        { id: 'seed-item-2', text: 'Wipe the counters', isDone: true, doneBy: 'Austin ligmarche', doneAt: new Date().toISOString(), createdAt: new Date().toISOString(), dueAt: null },
       ],
     },
   ],
@@ -407,13 +417,21 @@ export async function deleteChoreList(token: string, listId: string): Promise<vo
   house.choreLists = house.choreLists.filter((l) => l !== list);
 }
 
-export async function createChoreItem(token: string, listId: string, text: string): Promise<ChoreItem> {
+export async function createChoreItem(
+  token: string,
+  listId: string,
+  text: string,
+  dueAt: Date | null = null,
+): Promise<ChoreItem> {
   await delay();
   const { list } = listAndHouse(accountFor(token), listId);
   const body = text.trim();
   if (body.length < 1 || body.length > CHORE_ITEM_MAX_LENGTH) {
     throw new MessagingError('INVALID_INPUT', `text must be between 1 and ${CHORE_ITEM_MAX_LENGTH} characters.`);
   }
+  // Same rules the server uses for the due time.
+  const problem = dueAt === null ? null : dueAtProblem(dueAt, new Date());
+  if (problem) throw new MessagingError('INVALID_INPUT', problem);
   const item: ChoreItem = {
     id: String(nextChoreItemId++),
     text: body,
@@ -421,6 +439,7 @@ export async function createChoreItem(token: string, listId: string, text: strin
     doneBy: null,
     doneAt: null,
     createdAt: new Date().toISOString(),
+    dueAt: dueAt === null ? null : dueAt.toISOString(),
   };
   list.items.push(item);
   return { ...item };

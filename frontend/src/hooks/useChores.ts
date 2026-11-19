@@ -106,10 +106,11 @@ export function useChores(
     [change, token, username],
   );
 
+  // dueAt: when the chore should be done by, or null for no due time.
   const addItem = useCallback(
-    (listId: string, text: string) =>
+    (listId: string, text: string, dueAt: Date | null = null) =>
       change(async () => {
-        const item = await createChoreItem(token, listId, text);
+        const item = await createChoreItem(token, listId, text, dueAt);
         setLists((current) => appendChoreItem(current, listId, item));
       }),
     [change, token],

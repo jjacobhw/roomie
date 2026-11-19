@@ -12,11 +12,21 @@ import {
 } from 'react-native';
 import { colors } from '../constants/colors';
 import { USING_MOCK } from '../config';
+import { DueDatePicker } from '../components/DueDatePicker';
+import { CalendarIcon } from '../components/icons';
 import { useChores } from '../hooks/useChores';
 import { getMembers } from '../services/messagingApi';
 import { CHORE_ITEM_MAX_LENGTH, CHORE_TITLE_MAX_LENGTH, ChoreList } from '../types/chores';
 import type { HouseholdMember } from '../types/messaging';
-import { assigneeChoices, assigneeLabel, choreProgress } from '../utils/chores';
+import {
+  assigneeChoices,
+  assigneeLabel,
+  choreProgress,
+  choreTimes,
+  defaultDueDate,
+  dueAtProblem,
+  whenLabel,
+} from '../utils/chores';
 import { confirmAction } from '../utils/confirm';
 
 type Props = {
@@ -26,10 +36,6 @@ type Props = {
   // The server says the session is no longer valid.
   onSessionExpired: () => void;
 };
-
-function formatTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-}
 
 // The household's chore lists, loaded from the server and refreshed every few seconds so a
 // roommate's checkmark shows up here too.
@@ -42,6 +48,10 @@ export function ChoresScreen({ username, token, inviteCode, onSessionExpired }: 
   );
   // What's typed in each list's "add a chore" box, by list id.
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  // The due time picked for each list's next chore, by list id. Missing means no due time.
+  const [dueDrafts, setDueDrafts] = useState<Record<string, Date>>({});
+  // Which list the due-time picker is open for, or null when it's closed.
+  const [pickingFor, setPickingFor] = useState<string | null>(null);
   // The "new list" form.
   const [newTitle, setNewTitle] = useState('');
   // Who the new list is for: the key of one of assigneeChoices (Me, a roommate, or Whole house).
@@ -97,13 +107,43 @@ export function ChoresScreen({ username, token, inviteCode, onSessionExpired }: 
     if (!result.ok) setActionError(result.error);
   }
 
+  function setDueDraft(listId: string, dueAt: Date | null) {
+    setDueDrafts((current) => {
+      const next = { ...current };
+      if (dueAt === null) delete next[listId];
+      else next[listId] = dueAt;
+      return next;
+    });
+  }
+
+  function handlePickDue(dueAt: Date) {
+    const listId = pickingFor;
+    setPickingFor(null);
+    if (listId === null) return;
+    const problem = dueAtProblem(dueAt, new Date());
+    if (problem) {
+      setActionError(problem);
+      return;
+    }
+    setActionError(null);
+    setDueDraft(listId, dueAt);
+  }
+
   async function handleAddItem(listId: string) {
     const text = (drafts[listId] ?? '').trim();
     if (text === '') return;
+    const dueAt = dueDrafts[listId] ?? null;
+    // The time may have passed while the chore was being typed.
+    const problem = dueAt === null ? null : dueAtProblem(dueAt, new Date());
+    if (problem) {
+      setActionError(problem);
+      return;
+    }
     setActionError(null);
-    const result = await addItem(listId, text);
+    const result = await addItem(listId, text, dueAt);
     if (result.ok) {
       setDrafts((current) => ({ ...current, [listId]: '' }));
+      setDueDraft(listId, null);
     } else {
       setActionError(result.error); // the text stays in the box so it can be sent again
     }
@@ -123,6 +163,10 @@ export function ChoresScreen({ username, token, inviteCode, onSessionExpired }: 
     }
     setCreating(false);
   }
+
+  // "today", "tomorrow" and overdue are worked out from this. The list refreshes every few
+  // seconds, so it stays current.
+  const now = new Date();
 
   return (
     <View style={styles.root}>
@@ -156,6 +200,7 @@ export function ChoresScreen({ username, token, inviteCode, onSessionExpired }: 
           {lists.map((list) => {
             const { done, total } = choreProgress(list);
             const draft = drafts[list.id] ?? '';
+            const dueDraft = dueDrafts[list.id] ?? null;
             return (
               <View key={list.id} style={styles.card}>
                 <View style={styles.cardHeader}>
@@ -176,38 +221,44 @@ export function ChoresScreen({ username, token, inviteCode, onSessionExpired }: 
                   />
                 </View>
 
-                {list.items.map((item) => (
-                  <View key={item.id} style={styles.itemRow}>
-                    <Pressable
-                      accessibilityLabel={`${item.text}, ${item.isDone ? 'done' : 'not done'}`}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: item.isDone }}
-                      onPress={() => handleToggle(item.id, !item.isDone)}
-                      style={styles.itemMain}
-                    >
-                      <View style={[styles.checkbox, item.isDone && styles.checkboxChecked]}>
-                        {item.isDone && <Text style={styles.checkmark}>✓</Text>}
-                      </View>
-                      <View style={styles.itemCopy}>
-                        <Text style={[styles.itemText, item.isDone && styles.itemTextDone]}>{item.text}</Text>
-                        {item.isDone && item.doneBy && item.doneAt && (
-                          <Text style={styles.itemMeta}>
-                            Done by {item.doneBy === username ? 'you' : item.doneBy} at {formatTime(item.doneAt)}
-                          </Text>
-                        )}
-                      </View>
-                    </Pressable>
-                    <Pressable
-                      accessibilityLabel={`Delete ${item.text}`}
-                      accessibilityRole="button"
-                      hitSlop={8}
-                      onPress={() => handleDeleteItem(item.id)}
-                      style={styles.removeButton}
-                    >
-                      <Text style={styles.removeButtonText}>✕</Text>
-                    </Pressable>
-                  </View>
-                ))}
+                {list.items.map((item) => {
+                  const times = choreTimes(item, username, now);
+                  return (
+                    <View key={item.id} style={styles.itemRow}>
+                      <Pressable
+                        accessibilityLabel={[item.text, item.isDone ? 'done' : 'not done', times.due?.text]
+                          .filter(Boolean)
+                          .join(', ')}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: item.isDone }}
+                        onPress={() => handleToggle(item.id, !item.isDone)}
+                        style={styles.itemMain}
+                      >
+                        <View style={[styles.checkbox, item.isDone && styles.checkboxChecked]}>
+                          {item.isDone && <Text style={styles.checkmark}>✓</Text>}
+                        </View>
+                        <View style={styles.itemCopy}>
+                          <Text style={[styles.itemText, item.isDone && styles.itemTextDone]}>{item.text}</Text>
+                          {times.due && (
+                            <Text style={[styles.itemDue, times.due.overdue && styles.itemOverdue]}>
+                              {times.due.text}
+                            </Text>
+                          )}
+                          <Text style={styles.itemMeta}>{times.other}</Text>
+                        </View>
+                      </Pressable>
+                      <Pressable
+                        accessibilityLabel={`Delete ${item.text}`}
+                        accessibilityRole="button"
+                        hitSlop={8}
+                        onPress={() => handleDeleteItem(item.id)}
+                        style={styles.removeButton}
+                      >
+                        <Text style={styles.removeButtonText}>✕</Text>
+                      </Pressable>
+                    </View>
+                  );
+                })}
 
                 <View style={styles.addRow}>
                   <TextInput
@@ -222,6 +273,18 @@ export function ChoresScreen({ username, token, inviteCode, onSessionExpired }: 
                     value={draft}
                   />
                   <Pressable
+                    accessibilityHint="Opens a calendar to pick when this chore is due"
+                    accessibilityLabel={dueDraft ? 'Change due time' : 'Set a due time'}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setActionError(null);
+                      setPickingFor(list.id);
+                    }}
+                    style={[styles.dueButton, dueDraft && styles.dueButtonSet]}
+                  >
+                    <CalendarIcon color={dueDraft ? colors.primary : colors.textMuted} size={18} />
+                  </Pressable>
+                  <Pressable
                     accessibilityLabel="Add chore"
                     accessibilityRole="button"
                     disabled={draft.trim() === ''}
@@ -231,6 +294,20 @@ export function ChoresScreen({ username, token, inviteCode, onSessionExpired }: 
                     <Text style={styles.addButtonText}>+</Text>
                   </Pressable>
                 </View>
+
+                {dueDraft && (
+                  <View style={styles.dueChip}>
+                    <Text style={styles.dueChipText}>Due {whenLabel(dueDraft.toISOString(), now)}</Text>
+                    <Pressable
+                      accessibilityLabel="Remove due time"
+                      accessibilityRole="button"
+                      hitSlop={10}
+                      onPress={() => setDueDraft(list.id, null)}
+                    >
+                      <Text style={styles.dueChipRemove}>✕</Text>
+                    </Pressable>
+                  </View>
+                )}
 
                 <Pressable
                   accessibilityLabel={`Delete list ${list.title}`}
@@ -291,6 +368,13 @@ export function ChoresScreen({ username, token, inviteCode, onSessionExpired }: 
           )}
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <DueDatePicker
+        initial={(pickingFor !== null && dueDrafts[pickingFor]) || defaultDueDate(now)}
+        onCancel={() => setPickingFor(null)}
+        onPick={handlePickDue}
+        visible={pickingFor !== null}
+      />
     </View>
   );
 }
@@ -453,6 +537,48 @@ const styles = StyleSheet.create({
     color: colors.textFaint,
     fontSize: 11,
     marginTop: 2,
+  },
+  itemDue: {
+    color: colors.primary,
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  itemOverdue: {
+    color: colors.error,
+  },
+  dueButton: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 8,
+    backgroundColor: colors.surfaceMuted,
+  },
+  dueButtonSet: {
+    backgroundColor: colors.primarySoft,
+  },
+  dueChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    marginTop: 8,
+    paddingVertical: 6,
+    paddingLeft: 12,
+    paddingRight: 10,
+    borderRadius: 14,
+    backgroundColor: colors.primarySoft,
+  },
+  dueChipText: {
+    color: colors.primary,
+    fontSize: 12,
+    fontWeight: '700',
+    marginRight: 8,
+  },
+  dueChipRemove: {
+    color: colors.primary,
+    fontSize: 13,
   },
   addRow: {
     flexDirection: 'row',

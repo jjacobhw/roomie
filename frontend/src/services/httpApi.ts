@@ -2,21 +2,22 @@
 // so the screens don't know which one they're using.
 // Everything except sign up and sign in needs the token from signUp/signIn.
 import { API_URL } from '../config';
-import { CHORE_ITEM_MAX_LENGTH, ChoreItem, ChoreList, NewChoreList } from '../types/chores';
+import { CHORE_ITEM_MAX_LENGTH, type ChoreItem, type ChoreList, type NewChoreList } from '../types/chores';
 import { sortMembers } from '../utils/members';
 import {
-  AuthUser,
-  ConversationSummary,
-  HouseholdMember,
-  Message,
-  MessageAttachment,
+  type AuthUser,
+  type ConversationSummary,
+  type HouseholdMember,
+  type Message,
+  type MessageAttachment,
   MessagingError,
-  MessagingErrorCode,
-  PickedFile,
-  Session,
-  UploadedAttachment,
+  type MessagingErrorCode,
+  type PickedFile,
+  type Session,
+  type UploadedAttachment,
   checkAttachment,
 } from '../types/messaging';
+import { dueAtProblem } from '../utils/chores';
 
 const REQUEST_TIMEOUT_MS = 8000;
 const UPLOAD_TIMEOUT_MS = 60000; // the file itself can be several MB
@@ -334,6 +335,8 @@ export function parseChoreItem(raw: unknown): ChoreItem {
     doneBy: isDone && typeof i.doneBy === 'string' ? i.doneBy : null,
     doneAt: isDone && typeof i.doneAt === 'string' ? i.doneAt : null,
     createdAt: typeof i.createdAt === 'string' ? i.createdAt : new Date(0).toISOString(),
+    // A server from before due times doesn't send it: that just means no due time.
+    dueAt: typeof i.dueAt === 'string' && !Number.isNaN(Date.parse(i.dueAt)) ? i.dueAt : null,
   };
 }
 
@@ -367,12 +370,24 @@ export async function deleteChoreList(token: string, listId: string): Promise<vo
   await request('DELETE', `/chores/${enc(listId)}`, { token });
 }
 
-export async function createChoreItem(token: string, listId: string, text: string): Promise<ChoreItem> {
+// dueAt: when the chore should be done by, or null/left out for no due time.
+export async function createChoreItem(
+  token: string,
+  listId: string,
+  text: string,
+  dueAt: Date | null = null,
+): Promise<ChoreItem> {
   const body = text.trim();
   if (body.length < 1 || body.length > CHORE_ITEM_MAX_LENGTH) {
     throw new MessagingError('INVALID_INPUT', `text must be between 1 and ${CHORE_ITEM_MAX_LENGTH} characters.`);
   }
-  const data = await request('POST', `/chores/${enc(listId)}/items`, { token, body: { text: body } });
+  const problem = dueAt === null ? null : dueAtProblem(dueAt, new Date());
+  if (problem) throw new MessagingError('INVALID_INPUT', problem);
+  const data = await request('POST', `/chores/${enc(listId)}/items`, {
+    token,
+    // Only send dueAt when there is one, so servers from before due times still accept it.
+    body: dueAt === null ? { text: body } : { text: body, dueAt: dueAt.toISOString() },
+  });
   return parseChoreItem(data?.item);
 }
 
