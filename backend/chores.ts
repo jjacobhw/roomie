@@ -22,6 +22,13 @@ import { notifyHousehold, notifyUsers } from './notifications';
 const MAX_TITLE_LENGTH = 80;
 const MAX_ITEM_LENGTH = 200;
 const ITEM_ID_PATTERN = /^\d{1,18}$/;
+// A due time may be this far in the past, because a phone's clock can be a little off from ours.
+const DUE_AT_GRACE_MS = 5 * 60 * 1000;
+// And at most this far ahead.
+const DUE_AT_MAX_AHEAD_MS = 366 * 24 * 60 * 60 * 1000;
+// An ISO date and time with a time zone, e.g. 2026-11-21T18:00:00.000Z or 2026-11-21T10:00-08:00.
+const DUE_AT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const DUE_AT_FORMAT_ERROR = 'dueAt must be a date and time like 2026-11-21T18:00:00.000Z, or null.';
 
 export interface ChoreItem {
   id: string;
@@ -30,6 +37,41 @@ export interface ChoreItem {
   doneBy: string | null;
   doneAt: string | null;
   createdAt: string;
+  // When the chore should be done by, or null if it has no due time.
+  dueAt: string | null;
+}
+
+export type DueAtResult = { ok: true; dueAt: Date | null } | { ok: false; error: string };
+
+/**
+ * Checks the optional due time sent when adding a chore.
+ * Leaving it out or sending null means no due time. Otherwise it must be a real ISO date and time
+ * with a time zone, not in the past, and within about a year.
+ * @param value The dueAt field from the request body.
+ * @param now The current time.
+ * @returns The due time (or null), or the error to send back.
+ */
+export function parseDueAt(value: unknown, now: Date): DueAtResult {
+  if (value === undefined || value === null) return { ok: true, dueAt: null };
+  const parts = typeof value === 'string' ? DUE_AT_PATTERN.exec(value) : null;
+  if (!parts) return { ok: false, error: DUE_AT_FORMAT_ERROR };
+
+  // JavaScript quietly turns Feb 30 into Mar 2 and accepts 24:00, so check the parts ourselves.
+  const [year, month, day, hour, minute, second] = parts.slice(1, 7).map((part) => Number(part ?? 0));
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth || hour > 23 || minute > 59 || second > 59) {
+    return { ok: false, error: DUE_AT_FORMAT_ERROR };
+  }
+  const dueAt = new Date(value as string);
+  if (Number.isNaN(dueAt.getTime())) return { ok: false, error: DUE_AT_FORMAT_ERROR };
+
+  if (dueAt.getTime() < now.getTime() - DUE_AT_GRACE_MS) {
+    return { ok: false, error: 'dueAt cannot be in the past.' };
+  }
+  if (dueAt.getTime() > now.getTime() + DUE_AT_MAX_AHEAD_MS) {
+    return { ok: false, error: 'dueAt must be within a year from now.' };
+  }
+  return { ok: true, dueAt };
 }
 
 export interface ChoreList {
@@ -47,7 +89,8 @@ const ITEM_COLUMNS = `
   ci.is_done AS "isDone",
   done_user.display_name AS "doneBy",
   ci.done_at AS "doneAt",
-  ci.created_at AS "createdAt"`;
+  ci.created_at AS "createdAt",
+  ci.due_at AS "dueAt"`;
 
   /**
    * Converts a database row to a chore item.
@@ -62,6 +105,7 @@ function toItem(row: Record<string, unknown>): ChoreItem {
     doneBy: (row.doneBy as string | null) ?? null,
     doneAt: row.doneAt ? (row.doneAt as Date).toISOString() : null,
     createdAt: (row.createdAt as Date).toISOString(),
+    dueAt: row.dueAt ? (row.dueAt as Date).toISOString() : null,
   };
 }
 
@@ -316,13 +360,20 @@ export function registerChoreRoutes(app: Express, pool: Pool): void {
       response.status(400).json({ error: `text must be between 1 and ${MAX_ITEM_LENGTH} characters.` });
       return;
     }
+    // Optional: when the chore should be done by.
+    const due = parseDueAt(isRecord(body) ? body.dueAt : undefined, new Date());
+    if (!due.ok) {
+      response.status(400).json({ error: due.error });
+      return;
+    }
 
     const result = await pool.query(
-      `INSERT INTO chore_items (list_id, body, created_by)
-       VALUES ($1, $2, $3)
+      `INSERT INTO chore_items (list_id, body, created_by, due_at)
+       VALUES ($1, $2, $3, $4)
        RETURNING id::text AS id, body AS text, is_done AS "isDone",
-                 NULL::text AS "doneBy", done_at AS "doneAt", created_at AS "createdAt"`,
-      [listId, text, request.authUser.id]
+                 NULL::text AS "doneBy", done_at AS "doneAt", created_at AS "createdAt",
+                 due_at AS "dueAt"`,
+      [listId, text, request.authUser.id, due.dueAt]
     );
     response.status(201).json({ item: toItem(result.rows[0]) });
     void notifyChoreAdded(pool, listId, text, request.authUser);
