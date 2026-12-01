@@ -17,6 +17,13 @@ import { getMembers } from '../services/messagingApi';
 import { CHORE_ITEM_MAX_LENGTH, CHORE_TITLE_MAX_LENGTH, ChoreList } from '../types/chores';
 import type { HouseholdMember } from '../types/messaging';
 import { countOpenChores } from '../utils/badges';
+import {
+  DEADLINE_CHOICES,
+  DEADLINE_COLORS,
+  deadlineStatus,
+  dueDateFor,
+  type DeadlineChoiceKey,
+} from '../utils/deadlines';
 import { assigneeChoices, assigneeLabel, canManageChoreList, choreProgress } from '../utils/chores';
 import { confirmAction } from '../utils/confirm';
 import { ProfileMenu } from '../components/ProfileMenu';
@@ -63,6 +70,14 @@ export function ChoresScreen({
   }, [openCount, loading]);
   // What's typed in each list's "add a chore" box, by list id.
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  // The deadline picked for the next chore in each list, by list id. Missing means none.
+  const [dueChoices, setDueChoices] = useState<Record<string, DeadlineChoiceKey>>({});
+  // The time bars move on their own, so redraw them every minute.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
   // The "new list" form.
   const [newTitle, setNewTitle] = useState('');
   // Who the new list is for: the key of one of assigneeChoices (Me, a roommate, or Whole house).
@@ -122,9 +137,10 @@ export function ChoresScreen({
     const text = (drafts[listId] ?? '').trim();
     if (text === '') return;
     setActionError(null);
-    const result = await addItem(listId, text);
+    const result = await addItem(listId, text, dueDateFor(dueChoices[listId] ?? 'none'));
     if (result.ok) {
       setDrafts((current) => ({ ...current, [listId]: '' }));
+      setDueChoices((current) => ({ ...current, [listId]: 'none' }));
     } else {
       setActionError(result.error); // the text stays in the box so it can be sent again
     }
@@ -221,6 +237,7 @@ export function ChoresScreen({
                               Done by {item.doneBy === username ? 'you' : item.doneBy} at {formatTime(item.doneAt)}
                             </Text>
                           )}
+                          {!item.isDone && <DeadlineBar createdAt={item.createdAt} dueAt={item.dueAt} now={now} />}
                         </View>
                       </Pressable>
                     ) : (
@@ -231,6 +248,7 @@ export function ChoresScreen({
                             Done by {item.doneBy === username ? 'you' : item.doneBy} at {formatTime(item.doneAt)}
                           </Text>
                         )}
+                        {!item.isDone && <DeadlineBar createdAt={item.createdAt} dueAt={item.dueAt} now={now} />}
                       </View>
                     )}
                     {canManage && (
@@ -270,6 +288,23 @@ export function ChoresScreen({
                       >
                         <Text style={styles.addButtonText}>+</Text>
                       </Pressable>
+                    </View>
+                    <View style={styles.dueRow}>
+                      {DEADLINE_CHOICES.map((choice) => {
+                        const selected = (dueChoices[list.id] ?? 'none') === choice.key;
+                        return (
+                          <Pressable
+                            key={choice.key}
+                            accessibilityLabel={`Deadline: ${choice.label}`}
+                            accessibilityRole="radio"
+                            accessibilityState={{ selected }}
+                            onPress={() => setDueChoices((current) => ({ ...current, [list.id]: choice.key }))}
+                            style={[styles.dueChip, selected && styles.chipSelected]}
+                          >
+                            <Text style={[styles.dueChipText, selected && styles.chipTextSelected]}>{choice.label}</Text>
+                          </Pressable>
+                        );
+                      })}
                     </View>
 
                     <Pressable
@@ -333,6 +368,26 @@ export function ChoresScreen({
           )}
         </ScrollView>
       </KeyboardAvoidingView>
+    </View>
+  );
+}
+
+// The time bar under a chore with a deadline: it fills up as the deadline gets closer and turns
+// green, then yellow, then red. Nothing is drawn for a chore without a deadline.
+function DeadlineBar({ createdAt, dueAt, now }: { createdAt: string; dueAt: string | null; now: Date }) {
+  const status = deadlineStatus(createdAt, dueAt, now);
+  if (!status) return null;
+  const color = DEADLINE_COLORS[status.tone];
+  return (
+    <View
+      accessibilityLabel={status.label}
+      style={styles.deadline}
+      testID="deadline-bar"
+    >
+      <View style={styles.deadlineTrack}>
+        <View style={[styles.deadlineFill, { width: `${Math.max(4, status.used * 100)}%`, backgroundColor: color }]} />
+      </View>
+      <Text style={[styles.deadlineLabel, { color }]}>{status.label}</Text>
     </View>
   );
 }
@@ -482,6 +537,41 @@ const styles = StyleSheet.create({
     color: colors.textFaint,
     fontSize: 11,
     marginTop: 2,
+  },
+  dueRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    marginTop: 8,
+  },
+  dueChip: {
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    backgroundColor: colors.surfaceMuted,
+    marginRight: 6,
+    marginBottom: 6,
+  },
+  dueChipText: {
+    color: colors.textMuted,
+    fontSize: 12,
+  },
+  deadline: {
+    marginTop: 5,
+  },
+  deadlineTrack: {
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: colors.surfaceMuted,
+    overflow: 'hidden',
+  },
+  deadlineFill: {
+    height: 5,
+    borderRadius: 3,
+  },
+  deadlineLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 3,
   },
   addRow: {
     flexDirection: 'row',

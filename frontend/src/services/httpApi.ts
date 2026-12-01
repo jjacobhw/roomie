@@ -353,6 +353,7 @@ export function parseChoreItem(raw: unknown): ChoreItem {
     doneBy: isDone && typeof i.doneBy === 'string' ? i.doneBy : null,
     doneAt: isDone && typeof i.doneAt === 'string' ? i.doneAt : null,
     createdAt: typeof i.createdAt === 'string' ? i.createdAt : new Date(0).toISOString(),
+    dueAt: typeof i.dueAt === 'string' ? i.dueAt : null,
   };
 }
 
@@ -386,12 +387,21 @@ export async function deleteChoreList(token: string, listId: string): Promise<vo
   await request('DELETE', `/chores/${enc(listId)}`, { token });
 }
 
-export async function createChoreItem(token: string, listId: string, text: string): Promise<ChoreItem> {
+// dueAt: ISO deadline, or null for none.
+export async function createChoreItem(
+  token: string,
+  listId: string,
+  text: string,
+  dueAt: string | null = null,
+): Promise<ChoreItem> {
   const body = text.trim();
   if (body.length < 1 || body.length > CHORE_ITEM_MAX_LENGTH) {
     throw new MessagingError('INVALID_INPUT', `text must be between 1 and ${CHORE_ITEM_MAX_LENGTH} characters.`);
   }
-  const data = await request('POST', `/chores/${enc(listId)}/items`, { token, body: { text: body } });
+  const data = await request('POST', `/chores/${enc(listId)}/items`, {
+    token,
+    body: dueAt ? { text: body, dueAt } : { text: body },
+  });
   return parseChoreItem(data?.item);
 }
 
