@@ -1,5 +1,5 @@
-import { CHORE_DUE_GRACE_MS, CHORE_DUE_MAX_AHEAD_MS, type ChoreItem, type ChoreList } from '../types/chores';
-import type { HouseholdMember } from '../types/messaging';
+import { CHORE_DUE_GRACE_MS, CHORE_DUE_MAX_AHEAD_MS, type ChoreItem, type ChoreList } from '../types/chores.ts';
+import type { HouseholdMember } from '../types/messaging.ts';
 
 // Check or uncheck one chore. Checking records who did it and when; unchecking clears both,
 // like the backend does. Returns new lists and never changes the ones passed in.
@@ -83,6 +83,12 @@ export function assigneeChoices(members: HouseholdMember[], username: string): A
 export function assigneeLabel(list: ChoreList, username: string): string {
   if (list.assignee === null) return 'Whole house';
   return sameName(list.assignee, username) ? 'You' : list.assignee;
+}
+
+// Whether the signed-in user may mutate this list, without exposing mutation controls
+// for chore lists assigned to another roommate.
+export function canManageChoreList(list: ChoreList, username: string): boolean {
+  return list.assignee === null || sameName(list.assignee, username);
 }
 
 // ---- Times: when a chore was added, is due, and was done ---------------------------------------

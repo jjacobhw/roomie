@@ -21,12 +21,12 @@ import type {
   Response,
 } from 'express';
 import type { Pool } from 'pg';
-import { getConversations, getMessages } from './texting';
-import { publicAttachments, type StoredAttachment } from './storage';
-import { registerChoreRoutes } from './chores';
-import { registerUploadRoutes } from './uploads';
-import { registerNotificationRoutes } from './notifications';
-import { registerExpenseRoutes } from './expenses';
+import { getConversations, getMessages } from './texting.ts';
+import { publicAttachments, type StoredAttachment } from './storage.ts';
+import { registerChoreRoutes } from './chores.ts';
+import { registerUploadRoutes } from './uploads.ts';
+import { registerNotificationRoutes } from './notifications.ts';
+import { registerExpenseRoutes } from './expenses.ts';
 
 const SESSION_LIFETIME_DAYS = 30;
 const MESSAGE_COOLDOWN_MS = 3000;
@@ -157,9 +157,9 @@ async function createSession(pool: Pool, userId: string): Promise<string> {
 async function listUsersInConversation(
   pool: Pool,
   inviteCode: string
-): Promise<{ exists: boolean; users: Array<{ username: string; role: string }> }> {
-  const result = await pool.query<{ username: string | null; role: string | null }>(
-    `SELECT u.display_name AS username, hm.role
+): Promise<{ exists: boolean; users: Array<{ id: string; username: string; role: string }> }> {
+  const result = await pool.query<{ id: string | null; username: string | null; role: string | null }>(
+    `SELECT u.id, u.display_name AS username, hm.role
      FROM households h
      LEFT JOIN household_members hm ON hm.household_id = h.id
      LEFT JOIN users u ON u.id = hm.user_id
@@ -171,8 +171,8 @@ async function listUsersInConversation(
   return {
     exists: result.rows.length > 0,
     users: result.rows.filter(
-      (row): row is { username: string; role: string } =>
-        row.username !== null && row.role !== null
+      (row): row is { id: string; username: string; role: string } =>
+        row.id !== null && row.username !== null && row.role !== null
     ),
   };
 }
@@ -393,12 +393,48 @@ export function registerRoutes(app: Express, pool: Pool): void {
     response.status(204).end();
   }));
 
+  const changeUsername: RequestHandler = authenticated(pool, async (request, response) => {
+    const body: unknown = request.body;
+    if (!isRecord(body) || typeof body.username !== 'string') {
+      response.status(400).json({ error: 'username must be a string.' });
+      return;
+    }
+
+    const username = body.username.trim();
+    if (username.length < 1 || username.length > 50) {
+      response.status(400).json({ error: 'username must be between 1 and 50 characters.' });
+      return;
+    }
+
+    try {
+      const result = await pool.query<{ id: string; username: string }>(
+        `UPDATE users
+         SET display_name = $2
+         WHERE id = $1
+         RETURNING id, display_name AS username`,
+        [request.authUser.id, username]
+      );
+      if (result.rows.length === 0) {
+        response.status(401).json({ error: 'Session is invalid or expired.' });
+        return;
+      }
+      response.json({ user: result.rows[0] });
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        response.status(409).json({ error: 'Username is already taken.' });
+        return;
+      }
+      throw error;
+    }
+  });
+  app.patch('/users/me', changeUsername);
+
   const listConversations: RequestHandler = authenticated(pool, async (_request, response) => {
     response.json({
       conversations: await getConversations(pool, _request.authUser.id),
     });
   });
-  app.get(['/convos', '/conversations'], listConversations);
+  app.get('/conversations', listConversations);
 
   app.get('/messages/:inviteCode', authenticated(pool, async (request, response) => {
     const inviteCode = routeParam(request, 'inviteCode');
@@ -439,7 +475,6 @@ export function registerRoutes(app: Express, pool: Pool): void {
     response.json({ users: result.users });
   });
   app.get('/conversations/:inviteCode/users', getConversationUsers);
-  app.get('/users/:inviteCode', getConversationUsers);
 
   app.post('/messages/:inviteCode', authenticated(pool, async (request, response) => {
     const body: unknown = request.body;
@@ -486,6 +521,7 @@ export function registerRoutes(app: Express, pool: Pool): void {
     }
 
     const client = await pool.connect();
+    let discardConnection = false;
     try {
       await client.query('BEGIN');
       await client.query(
@@ -595,12 +631,13 @@ export function registerRoutes(app: Express, pool: Pool): void {
         await client.query('ROLLBACK');
       } catch (rollbackError) {
         console.error('ROLLBACK failed:', rollbackError);
-        client.release(true);
-        throw error;
+        discardConnection = true;
       }
       throw error;
     } finally {
-      client.release();
+      // A client can only be released once (pg-pool throws on a second release), so the discard
+      // flag is applied here rather than releasing in the catch block.
+      client.release(discardConnection || undefined);
     }
   }));
 
@@ -752,7 +789,6 @@ export function registerRoutes(app: Express, pool: Pool): void {
     response.status(201).json({ joined: true, inviteCode: routeParam(request, 'inviteCode') });
   });
   app.post('/conversations/:inviteCode/members', joinConversation);
-  app.post('/users/:username/:inviteCode', joinConversation);
 
   const deleteConversation: RequestHandler = authenticated(pool, async (request, response) => {
     const result = await pool.query(
@@ -813,13 +849,6 @@ export function registerRoutes(app: Express, pool: Pool): void {
   }));
 
   const removeConversationMember: RequestHandler = authenticated(pool, async (request, response) => {
-    const routeUsername = routeParam(request, 'username');
-    const targetUsername = routeUsername || request.authUser.username;
-    if (targetUsername.toLowerCase() !== request.authUser.username.toLowerCase()) {
-      response.status(403).json({ error: 'You can only remove your signed-in account.' });
-      return;
-    }
-
     const result = await leaveConversation(pool, routeParam(request, 'inviteCode'), request.authUser);
     if (result === 'not_found') {
       response.status(404).json({ error: 'Conversation not found.' });
@@ -832,8 +861,6 @@ export function registerRoutes(app: Express, pool: Pool): void {
     response.status(204).end();
   });
   app.delete('/conversations/:inviteCode/members', removeConversationMember);
-  app.delete('/conversations/:inviteCode/members/:username', removeConversationMember);
-  app.delete('/users/:username/:inviteCode', removeConversationMember);
 
   app.delete('/users/:username', authenticated(pool, async (request, response) => {
     if (routeParam(request, 'username').toLowerCase() !== request.authUser.username.toLowerCase()) {
@@ -972,6 +999,43 @@ export function registerRoutes(app: Express, pool: Pool): void {
     } finally {
       client.release();
     }
+  }));
+
+  // delete an expense (and its splits); only the member who paid for it may delete it
+  app.delete('/conversations/:inviteCode/expenses/:expenseId', authenticated(pool, async (request, response) => {
+    const inviteCode = routeParam(request, 'inviteCode');
+    const expenseId = routeParam(request, 'expenseId');
+    const access = await getConversationAccess(pool, inviteCode, request.authUser.id);
+    if (access !== 'member') {
+      response.status(access === 'not_found' ? 404 : 403).json({
+        error: access === 'not_found' ? 'Conversation not found.' : 'User is not a member of this conversation.',
+      });
+      return;
+    }
+    if (!UUID_PATTERN.test(expenseId)) {
+      response.status(404).json({ error: 'Expense not found.' });
+      return;
+    }
+
+    const found = await pool.query<{ paidBy: string }>(
+      `SELECT e.paid_by AS "paidBy"
+       FROM expenses e
+       JOIN households h ON h.id = e.household_id
+       WHERE e.id = $1 AND h.invite_code = $2`,
+      [expenseId, inviteCode]
+    );
+    if (found.rows.length === 0) {
+      response.status(404).json({ error: 'Expense not found.' });
+      return;
+    }
+    if (found.rows[0].paidBy !== request.authUser.id) {
+      response.status(403).json({ error: 'Only the person who added an expense can delete it.' });
+      return;
+    }
+
+    // expense_splits rows go with it (ON DELETE CASCADE)
+    await pool.query('DELETE FROM expenses WHERE id = $1', [expenseId]);
+    response.status(204).end();
   }));
 
   registerChoreRoutes(app, pool);

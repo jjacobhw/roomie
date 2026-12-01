@@ -65,20 +65,17 @@ return `204`.
 | Create account | `POST /users` with `{"username":"Alex","password":"long-password"}` |
 | Sign in | `POST /sessions` with the same username/password |
 | Sign out | `DELETE /sessions` |
-| List conversations | `GET /conversations` (also `GET /convos`) |
+| Change signed-in username | `PATCH /users/me` with `{"username":"New name"}` |
+| List conversations | `GET /conversations` |
 | List messages | `GET /messages/:inviteCode` |
 | List all users | `GET /users` |
 | List conversation members | `GET /conversations/:inviteCode/users` |
-| Legacy alias for conversation members | `GET /users/:inviteCode` |
 | Send message | `POST /messages/:inviteCode` with `{"messageText":"Hello!"}`, optionally `"attachmentIds":[...]` |
 | Create conversation | `POST /conversations` with optional `{"name":"House chat"}` |
 | Rename conversation | `PATCH /conversations/:inviteCode` with `{"name":"New name"}` (owner only) |
 | Join conversation | `POST /conversations/:inviteCode/members` |
-| Legacy alias for join | `POST /users/:username/:inviteCode` |
 | Delete conversation | `DELETE /conversations/:inviteCode` (owner only) |
 | Leave conversation | `DELETE /conversations/:inviteCode/members` |
-| Remove self from a conversation by username route | `DELETE /conversations/:inviteCode/members/:username` |
-| Remove self from a conversation by legacy path | `DELETE /users/:username/:inviteCode` |
 | Delete own account | `DELETE /users/:username` (must match signed-in user) |
 | Request upload URL | `POST /conversations/:inviteCode/attachments` with `{"fileName":"pic.png","contentType":"image/png","sizeBytes":12345}` |
 | Mark upload complete | `POST /attachments/:attachmentId/complete` (uploader only) |
@@ -89,6 +86,13 @@ return `204`.
 | Add chore to list | `POST /chores/:listId/items` with `{"text":"Take out the trash"}` |
 | Mark chore complete/incomplete | `PATCH /chores/items/:itemId` with `{"isDone":true}` or `{"isDone":false}` |
 | Delete chore | `DELETE /chores/items/:itemId` |
+
+Chore mutations enforce ownership: a user may mutate only lists assigned to
+their account or whole-house lists (`assignee: null`). A member may still create
+a list assigned to another roommate, but mutation of that list is denied to
+everyone except the assignee. Other members can still view all household
+chores. Attempting a denied mutation returns HTTP `403` with
+`{"error":"You can only manage your own chores."}`.
 
 The upload flow is a signed-URL workflow: the server creates a pending
 attachment row, the client `PUT`s raw bytes to the returned `uploadUrl`, and then
@@ -155,6 +159,13 @@ curl -i -X POST http://localhost:3000/sessions \
   -H 'Content-Type: application/json' \
   -d '{"username":"roomie-member-test","password":"test-password-456"}'
 
+# Change the signed-in owner's username without changing or replacing its session.
+# Usernames are trimmed, limited to 1-50 characters, and unique case-insensitively.
+curl -i -X PATCH http://localhost:3000/users/me \
+  -H 'Authorization: Bearer <OWNER_TOKEN>' \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"  roomie-owner-renamed  "}'
+
 # Create a household; copy its inviteCode from the response.
 curl -i -X POST http://localhost:3000/conversations \
   -H 'Authorization: Bearer <OWNER_TOKEN>' \
@@ -166,6 +177,38 @@ curl -i -X POST http://localhost:3000/conversations/<INVITE_CODE>/members \
   -H 'Authorization: Bearer <MEMBER_TOKEN>'
 curl -i http://localhost:3000/conversations/<INVITE_CODE>/users \
   -H 'Authorization: Bearer <OWNER_TOKEN>'
+
+# Create an owner-assigned list and add, complete, reopen, and delete a chore.
+curl -i -X POST http://localhost:3000/conversations/<INVITE_CODE>/chores \
+  -H 'Authorization: Bearer <OWNER_TOKEN>' \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Owner chores","assignee":"roomie-owner-test"}'
+curl -i -X POST http://localhost:3000/chores/<LIST_ID>/items \
+  -H 'Authorization: Bearer <OWNER_TOKEN>' \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"Take out the trash"}'
+curl -i -X PATCH http://localhost:3000/chores/items/<ITEM_ID> \
+  -H 'Authorization: Bearer <OWNER_TOKEN>' \
+  -H 'Content-Type: application/json' \
+  -d '{"isDone":true}'
+curl -i -X PATCH http://localhost:3000/chores/items/<ITEM_ID> \
+  -H 'Authorization: Bearer <OWNER_TOKEN>' \
+  -H 'Content-Type: application/json' \
+  -d '{"isDone":false}'
+curl -i -X DELETE http://localhost:3000/chores/items/<ITEM_ID> \
+  -H 'Authorization: Bearer <OWNER_TOKEN>'
+
+# Create a whole-house list. Either member can manage it.
+curl -i -X POST http://localhost:3000/conversations/<INVITE_CODE>/chores \
+  -H 'Authorization: Bearer <OWNER_TOKEN>' \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Shared chores","assignee":null}'
+
+# A member trying to mutate an owner-assigned list is denied with HTTP 403.
+curl -i -X POST http://localhost:3000/chores/<OWNER_LIST_ID>/items \
+  -H 'Authorization: Bearer <MEMBER_TOKEN>' \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"Not allowed"}'
 
 # Send a message, then read it back.
 curl -i -X POST http://localhost:3000/messages/<INVITE_CODE> \

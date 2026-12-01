@@ -108,9 +108,11 @@ async function withApi(run) {
   const inserted = [];
   const query = async (sql, params = []) => {
     if (/FROM user_sessions/i.test(sql)) return { rows: [ME], rowCount: 1 };
+    // Access check: the list exists, I'm in the household, and it's assigned to me
+    // (only the assigned roommate may add chores to a list).
     if (/AS "isMember"\s+FROM chore_lists/i.test(sql)) {
       const found = params[0] === LIST_ID;
-      return { rows: found ? [{ isMember: true }] : [], rowCount: found ? 1 : 0 };
+      return { rows: found ? [{ isMember: true, assignedTo: ME.id }] : [], rowCount: found ? 1 : 0 };
     }
     if (/INSERT INTO chore_items/i.test(sql)) {
       const [listId, text, createdBy, dueAt] = params;

@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
+import type { AuthUser } from '../types/messaging';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ChatIcon, CheckSquareIcon } from '../components/icons';
+import { CashCoinIcon, ChatIcon, CheckSquareIcon } from '../components/icons';
 import { TabBar, type Tab } from '../components/TabBar';
 import { colors } from '../constants/colors';
 import { useKeyboardVisible } from '../hooks/useKeyboardVisible';
@@ -9,12 +10,14 @@ import { useUnreadMessages } from '../hooks/useUnreadMessages';
 import { badgeText } from '../utils/unread';
 import { ChatScreen } from './ChatScreen';
 import { ChoresScreen } from './ChoresScreen';
+import { ExpensesScreen } from './ExpensesScreen';
 
-type TabKey = 'chat' | 'chores';
+type TabKey = 'chat' | 'chores' | 'expenses';
 
 const TABS: Tab<TabKey>[] = [
   { key: 'chat', label: 'Chat', icon: (props) => <ChatIcon {...props} /> },
   { key: 'chores', label: 'Chores', icon: (props) => <CheckSquareIcon {...props} /> },
+  { key: 'expenses', label: 'Expenses', icon: (props) => <CashCoinIcon {...props} /> },
 ];
 
 type Props = {
@@ -26,10 +29,19 @@ type Props = {
   // Opens the household screen (members, rename, leave, log out).
   onOpenInfo: () => void;
   onSessionExpired: () => void;
+  onUsernameChanged?: (user: AuthUser) => void;
 };
 
 // The signed-in app: the Chat and Chores screens with a tab bar at the bottom.
-export function MainTabs({ username, token, inviteCode, householdName, onOpenInfo, onSessionExpired }: Props) {
+export function MainTabs({
+  username,
+  token,
+  inviteCode,
+  householdName,
+  onOpenInfo,
+  onSessionExpired,
+  onUsernameChanged,
+}: Props) {
   const [tab, setTab] = useState<TabKey>('chat');
   const keyboardVisible = useKeyboardVisible();
   // The phone's status bar (top) and home indicator (bottom). The top padding keeps the screens
@@ -51,10 +63,20 @@ export function MainTabs({ username, token, inviteCode, householdName, onOpenInf
           householdName={householdName}
           onOpenInfo={onOpenInfo}
           onSessionExpired={onSessionExpired}
+          onUsernameChanged={onUsernameChanged}
         />
       </View>
       <View style={[styles.screen, tab !== 'chores' && styles.hidden]}>
         <ChoresScreen
+          username={username}
+          token={token}
+          inviteCode={inviteCode}
+          onSessionExpired={onSessionExpired}
+          onUsernameChanged={onUsernameChanged}
+        />
+      </View>
+      <View style={[styles.screen, tab !== 'expenses' && styles.hidden]}>
+        <ExpensesScreen
           username={username}
           token={token}
           inviteCode={inviteCode}

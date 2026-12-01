@@ -1,30 +1,32 @@
 // Fake backend that keeps everything in memory, so the app runs without a server.
 // It mimics backend/routes.ts: accounts with passwords, tokens, members-only households,
 // one household per user, and a 3-second cooldown per sender. Same functions as httpApi.ts.
+import { CHORE_ITEM_MAX_LENGTH, CHORE_TITLE_MAX_LENGTH } from '../types/chores.ts';
+import type {
+  ChoreItem,
+  ChoreList,
+  NewChoreList,
+} from '../types/chores.ts';
+import { EXPENSE_MAX_CENTS, EXPENSE_TITLE_MAX_LENGTH, type Expense, type NewExpense } from '../types/expenses.ts';
 import {
-  CHORE_ITEM_MAX_LENGTH,
-  CHORE_TITLE_MAX_LENGTH,
-  type ChoreItem,
-  type ChoreList,
-  type NewChoreList,
-} from '../types/chores';
-import {
-  type ConversationSummary,
   HOUSEHOLD_NAME_MAX_LENGTH,
-  type HouseholdMember,
-  type Message,
-  type MessageAttachment,
   MessagingError,
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
-  type PickedFile,
-  type Session,
-  type UploadedAttachment,
   USERNAME_MAX_LENGTH,
   checkAttachment,
-} from '../types/messaging';
-import { dueAtProblem } from '../utils/chores';
-import { sortMembers } from '../utils/members';
+} from '../types/messaging.ts';
+import type {
+  ConversationSummary,
+  HouseholdMember,
+  Message,
+  MessageAttachment,
+  PickedFile,
+  Session,
+  UploadedAttachment,
+} from '../types/messaging.ts';
+import { dueAtProblem } from '../utils/chores.ts';
+import { sortMembers } from '../utils/members.ts';
 
 const FAKE_NETWORK_DELAY_MS = 250;
 const COOLDOWN_MS = 3000; // Sprint 1: the server enforces 3s between messages per sender
@@ -39,10 +41,13 @@ type House = {
   members: string[];
   messages: Message[];
   choreLists: ChoreList[];
+  expenses: Expense[];
 };
 
 const accounts = new Map<string, Account>(); // lowercase username -> account
 const sessions = new Map<string, string>(); // token -> lowercase username
+const sessionObjects = new Map<string, Session>(); // token -> returned signed-in session object
+const renamedLoginNames = new Set<string>(); // fake identities keep the pre-rename login name unavailable
 const houses = new Map<string, House>();
 const lastSentAt = new Map<string, number>(); // lowercase username -> time of last message
 // "Uploaded" files waiting to be sent, by id. The picked file's own uri stands in for a download link.
@@ -55,6 +60,7 @@ houses.set('DEMO12', {
   name: 'Demo household',
   owner: 'Austin ligmarche',
   members: ['Austin ligmarche'],
+  expenses: [],
   // A sample list so the Chores tab isn't empty in fake-data mode.
   choreLists: [
     {
@@ -90,6 +96,11 @@ houses.set('DEMO12', {
     },
   ],
 });
+
+// A person's account id. People who only exist as seed data (not real accounts) get a made-up one.
+function memberId(username: string): string {
+  return accounts.get(username.toLowerCase())?.id ?? `seed-${username.toLowerCase()}`;
+}
 
 function delay(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, FAKE_NETWORK_DELAY_MS));
@@ -135,7 +146,9 @@ function memberHouse(account: Account, inviteCode: string): House {
 function startSession(account: Account): Session {
   const token = `${randomId()}${randomId()}${randomId()}`;
   sessions.set(token, account.username.toLowerCase());
-  return { user: { id: account.id, username: account.username }, token };
+  const session: Session = { user: { id: account.id, username: account.username }, token };
+  sessionObjects.set(token, session);
+  return session;
 }
 
 export async function signUp(username: string, password: string): Promise<Session> {
@@ -160,6 +173,9 @@ export async function signUp(username: string, password: string): Promise<Sessio
 
 export async function signIn(username: string, password: string): Promise<Session> {
   await delay();
+  if (renamedLoginNames.has(username.trim().toLowerCase())) {
+    throw new MessagingError('INVALID_CREDENTIALS', 'Invalid username or password.');
+  }
   const account = accounts.get(username.trim().toLowerCase());
   if (!account || account.password !== password) {
     throw new MessagingError('INVALID_CREDENTIALS', 'Invalid username or password.');
@@ -171,7 +187,58 @@ export async function signOut(token: string): Promise<void> {
   await delay();
   accountFor(token);
   sessions.delete(token);
+  sessionObjects.delete(token);
 }
+
+export async function changeUsername(token: string, username: string): Promise<import('../types/messaging.ts').AuthUser> {
+  await delay();
+  const account = accountFor(token);
+  const oldKey = account.username.toLowerCase();
+  const name = username.trim();
+  if (name.length < 1 || name.length > USERNAME_MAX_LENGTH) {
+    throw new MessagingError('INVALID_INPUT', `username must be between 1 and ${USERNAME_MAX_LENGTH} characters.`);
+  }
+  const newKey = name.toLowerCase();
+  const conflict = [...accounts.values()].some(
+    (other) => other.id !== account.id && other.username.toLowerCase() === newKey,
+  );
+  if (conflict) {
+    throw new MessagingError('USERNAME_TAKEN', 'Username is already taken.');
+  }
+  if (newKey !== oldKey) {
+    renamedLoginNames.add(newKey);
+    accounts.delete(oldKey);
+    accounts.set(newKey, account);
+  }
+  account.username = name;
+  for (const [sessionToken, sessionKey] of sessions) {
+    if (sessionKey === oldKey) sessions.set(sessionToken, newKey);
+  }
+  for (const session of sessionObjects.values()) {
+    if (session.user.id === account.id) session.user.username = name;
+  }
+  for (const house of houses.values()) {
+    house.owner = house.owner.toLowerCase() === oldKey ? name : house.owner;
+    house.members = house.members.map((member) => member.toLowerCase() === oldKey ? name : member);
+    for (const message of house.messages) {
+      if (message.username.toLowerCase() === oldKey) message.username = name;
+      message.seenBy = message.seenBy.map((seen) => seen.toLowerCase() === oldKey ? name : seen);
+    }
+    for (const list of house.choreLists) {
+      if (list.assignee?.toLowerCase() === oldKey) list.assignee = name;
+      if (list.createdBy?.toLowerCase() === oldKey) list.createdBy = name;
+      for (const item of list.items) {
+        if (item.doneBy?.toLowerCase() === oldKey) item.doneBy = name;
+      }
+    }
+  }
+  for (const upload of uploads.values()) {
+    if (upload.owner.toLowerCase() === oldKey) upload.owner = name;
+  }
+  return { id: account.id, username: name };
+}
+
+export const renameUsername = changeUsername;
 
 export async function getMyConversation(token: string): Promise<ConversationSummary | null> {
   await delay();
@@ -194,6 +261,7 @@ export async function createConversation(token: string): Promise<string> {
     members: [account.username],
     messages: [],
     choreLists: [],
+    expenses: [],
   });
   return inviteCode;
 }
@@ -213,7 +281,11 @@ export async function getMembers(token: string, inviteCode: string): Promise<Hou
   await delay();
   const house = memberHouse(accountFor(token), inviteCode);
   return sortMembers(
-    house.members.map((username) => ({ username, role: username === house.owner ? 'owner' : 'member' })),
+    house.members.map((username) => ({
+      id: memberId(username),
+      username,
+      role: username === house.owner ? 'owner' : 'member',
+    })),
   );
 }
 
@@ -369,6 +441,12 @@ function findItem(account: Account, itemId: string): { list: ChoreList; item: Ch
   throw new MessagingError('CONVERSATION_NOT_FOUND', 'Chore item not found.');
 }
 
+function ensureCanManageChores(account: Account, list: ChoreList): void {
+  if (list.assignee !== null && list.assignee.toLowerCase() !== account.username.toLowerCase()) {
+    throw new MessagingError('NOT_A_MEMBER', 'You can only manage your own chores.');
+  }
+}
+
 export async function getChoreLists(token: string, inviteCode: string): Promise<ChoreList[]> {
   await delay();
   const house = memberHouse(accountFor(token), inviteCode);
@@ -414,6 +492,7 @@ export async function createChoreList(token: string, inviteCode: string, input: 
 export async function deleteChoreList(token: string, listId: string): Promise<void> {
   await delay();
   const { house, list } = listAndHouse(accountFor(token), listId);
+  ensureCanManageChores(accountFor(token), list);
   house.choreLists = house.choreLists.filter((l) => l !== list);
 }
 
@@ -424,7 +503,9 @@ export async function createChoreItem(
   dueAt: Date | null = null,
 ): Promise<ChoreItem> {
   await delay();
-  const { list } = listAndHouse(accountFor(token), listId);
+  const account = accountFor(token);
+  const { list } = listAndHouse(account, listId);
+  ensureCanManageChores(account, list);
   const body = text.trim();
   if (body.length < 1 || body.length > CHORE_ITEM_MAX_LENGTH) {
     throw new MessagingError('INVALID_INPUT', `text must be between 1 and ${CHORE_ITEM_MAX_LENGTH} characters.`);
@@ -448,7 +529,8 @@ export async function createChoreItem(
 export async function setChoreItemDone(token: string, itemId: string, isDone: boolean): Promise<ChoreItem> {
   await delay();
   const account = accountFor(token);
-  const { item } = findItem(account, itemId);
+  const { list, item } = findItem(account, itemId);
+  ensureCanManageChores(account, list);
   item.isDone = isDone;
   item.doneBy = isDone ? account.username : null;
   item.doneAt = isDone ? new Date().toISOString() : null;
@@ -457,6 +539,75 @@ export async function setChoreItemDone(token: string, itemId: string, isDone: bo
 
 export async function deleteChoreItem(token: string, itemId: string): Promise<void> {
   await delay();
-  const { list, item } = findItem(accountFor(token), itemId);
+  const account = accountFor(token);
+  const { list, item } = findItem(account, itemId);
+  ensureCanManageChores(account, list);
   list.items = list.items.filter((i) => i !== item);
 }
+
+// ---- Expenses ---------------------------------------------------------------------------------
+// Same rules as the real server: members only, the signed-in user is the payer, and the payer's own
+// share starts out paid while everyone else's starts unpaid.
+
+let expenseCounter = 1;
+
+export async function getExpenses(token: string, inviteCode: string): Promise<Expense[]> {
+  await delay();
+  const house = memberHouse(accountFor(token), inviteCode);
+  // Copies, newest first, so callers can't change the fake database by accident.
+  return [...house.expenses]
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    .map((expense) => ({ ...expense, splits: expense.splits.map((split) => ({ ...split })) }));
+}
+
+export async function createExpense(token: string, inviteCode: string, input: NewExpense): Promise<Expense> {
+  await delay();
+  const account = accountFor(token);
+  const house = memberHouse(account, inviteCode);
+
+  const title = input.title.trim();
+  if (
+    title.length < 1 || title.length > EXPENSE_TITLE_MAX_LENGTH ||
+    !Number.isInteger(input.amountCents) || input.amountCents < 1 || input.amountCents > EXPENSE_MAX_CENTS
+  ) {
+    throw new MessagingError('INVALID_INPUT', 'Title and a positive amount are required.');
+  }
+
+  const people = new Map(house.members.map((username) => [memberId(username), username]));
+  for (const split of input.splits) {
+    if (!people.has(split.userId) || !Number.isInteger(split.amountCents) || split.amountCents < 0) {
+      throw new MessagingError('INVALID_INPUT', 'Invalid split user IDs or amounts.');
+    }
+  }
+
+  // Strictly later than any earlier expense, so "newest first" is always well defined.
+  const newest = house.expenses.reduce((latest, e) => Math.max(latest, Date.parse(e.createdAt)), 0);
+  const expense: Expense = {
+    id: `expense-${expenseCounter++}-${randomId()}`,
+    title,
+    amountCents: input.amountCents,
+    createdAt: new Date(Math.max(Date.now(), newest + 1)).toISOString(),
+    paidByUsername: account.username,
+    splits: input.splits.map((split) => ({
+      userId: split.userId,
+      username: people.get(split.userId) as string,
+      amountCents: split.amountCents,
+      isPaid: split.userId === account.id,
+    })),
+  };
+  house.expenses.push(expense);
+  return { ...expense, splits: expense.splits.map((split) => ({ ...split })) };
+}
+
+export async function deleteExpense(token: string, inviteCode: string, expenseId: string): Promise<void> {
+  await delay();
+  const account = accountFor(token);
+  const house = memberHouse(account, inviteCode);
+  const expense = house.expenses.find((e) => e.id === expenseId);
+  if (!expense) throw new MessagingError('CONVERSATION_NOT_FOUND', 'Expense not found.');
+  if (expense.paidByUsername.toLowerCase() !== account.username.toLowerCase()) {
+    throw new MessagingError('NOT_A_MEMBER', 'Only the person who added an expense can delete it.');
+  }
+  house.expenses = house.expenses.filter((e) => e !== expense);
+}
+

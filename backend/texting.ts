@@ -7,7 +7,7 @@
  * Austin LaMarche
  */
 
-import { publicAttachments, type StoredAttachment } from './storage';
+import { publicAttachments, type StoredAttachment } from './storage.ts';
 
 export type QueryRow = Record<string, unknown>;
 
@@ -35,13 +35,6 @@ export interface Message {
   isAlert?: boolean;
   // Names of the people who acknowledged it. Only meaningful when isAlert is true.
   seenBy?: string[];
-}
-
-export interface Conversation {
-  inviteCode: string;
-  name?: string;
-  messages: Message[];
-  users: string[];
 }
 
 export interface ConversationSummary {
@@ -283,7 +276,7 @@ export async function createAccount(
 }
 
 /**
- * Has no API command. TODO: Add an API command for this function if there's time.
+ * PATCH /users/me with {"username":"New name"}
  * Update the user's username in PostgreSQL.
  * @param pgClient The PostgreSQL client to use for the query.
  * @param oldUsername The current username of the user.
@@ -295,21 +288,32 @@ export async function updateProfileUsername(
   oldUsername: string,
   newUsername: string
 ): Promise<boolean> {
+  const trimmed = newUsername.trim();
+  if (trimmed.length < 1 || trimmed.length > 50) {
+    return false;
+  }
   const result = await pgClient.query<{ id: string }>(
-    'SELECT id FROM users WHERE display_name = $1 LIMIT 1',
-    [oldUsername]
+    'SELECT id FROM users WHERE lower(display_name) = lower($1) LIMIT 1',
+    [oldUsername.trim()]
   );
 
   if (result.rows.length === 0) {
     return false;
   }
 
-  await pgClient.query('UPDATE users SET display_name = $1 WHERE display_name = $2', [newUsername, oldUsername]);
+  const conflict = await pgClient.query<{ id: string }>(
+    'SELECT id FROM users WHERE lower(display_name) = lower($1) AND id <> $2 LIMIT 1',
+    [trimmed, result.rows[0].id]
+  );
+  if (conflict.rows.length > 0) {
+    return false;
+  }
+  await pgClient.query('UPDATE users SET display_name = $1 WHERE id = $2', [trimmed, result.rows[0].id]);
   return true;
 }
 
 /**
- * Has no API command. TODO: Add an API command for this function if there's time.
+ * PATCH /users/me with {"avatarUrl":"https://example.com/avatar.jpg"}
  * Update the user's profile picture (avatar URL) in PostgreSQL.
  * @param pgClient The PostgreSQL client to use for the query.
  * @param username The username of the user.
@@ -465,44 +469,6 @@ export async function joinConversation(
     [household.rows[0].id, userResult.rows[0].id]
   );
   return true;
-}
-
-/**
- * Has no API command.
- * Refresh messages in conversation to the user's screen.
- * @param pgClient The PostgreSQL client to use for the query.
- * @param inviteCode The invite code of the conversation.
- * @returns A promise resolving to the conversation object or null if it does not exist.
- */
-export async function getConversation(
-  pgClient: PgClient,
-  inviteCode: string
-): Promise<Conversation | null> {
-  const household = await pgClient.query<{ id: string; name: string; invite_code: string }>(
-    'SELECT id, name, invite_code FROM households WHERE upper(invite_code) = upper($1) LIMIT 1',
-    [inviteCode]
-  );
-
-  if (household.rows.length === 0) {
-    return null;
-  }
-
-  const messages = await getMessages(pgClient, household.rows[0].invite_code);
-  const members = await pgClient.query<{ display_name: string }>(
-    `SELECT u.display_name
-     FROM household_members hm
-     JOIN users u ON u.id = hm.user_id
-     WHERE hm.household_id = $1
-     ORDER BY u.display_name`,
-    [household.rows[0].id]
-  );
-
-  return {
-    inviteCode: household.rows[0].invite_code,
-    name: household.rows[0].name,
-    users: members.rows.map((row) => row.display_name),
-    messages: messages ?? [],
-  };
 }
 
 /**
