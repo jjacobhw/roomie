@@ -49,7 +49,12 @@ export function MainTabs({
   const insets = useSafeAreaInsets();
   // Messages from roommates that arrived while the Chat tab was not open, shown as a badge on it.
   const unread = useUnreadMessages(token, inviteCode, username, tab === 'chat', onSessionExpired);
-  const tabs = TABS.map((t) => (t.key === 'chat' ? { ...t, badge: badgeText(unread) } : t));
+  // Things waiting on you: open chores on your lists and the house's, and expenses you still owe on.
+  // These stay until the chore is checked off or the share is marked paid, even after you look.
+  const [openChores, setOpenChores] = useState(0);
+  const [unpaidExpenses, setUnpaidExpenses] = useState(0);
+  const counts: Record<TabKey, number> = { chat: unread, chores: openChores, expenses: unpaidExpenses };
+  const tabs = TABS.map((t) => ({ ...t, badge: badgeText(counts[t.key]) }));
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
@@ -73,6 +78,7 @@ export function MainTabs({
           inviteCode={inviteCode}
           onSessionExpired={onSessionExpired}
           onUsernameChanged={onUsernameChanged}
+          onOpenCountChange={setOpenChores}
         />
       </View>
       <View style={[styles.screen, tab !== 'expenses' && styles.hidden]}>
@@ -81,6 +87,7 @@ export function MainTabs({
           token={token}
           inviteCode={inviteCode}
           onSessionExpired={onSessionExpired}
+          onUnpaidCountChange={setUnpaidExpenses}
         />
       </View>
       {/* Hidden while typing, so it doesn't sit between the keyboard and the text box. */}

@@ -592,3 +592,25 @@ export async function deleteExpense(token: string, inviteCode: string, expenseId
   house.expenses = house.expenses.filter((e) => e !== expense);
 }
 
+export async function setExpenseSharePaid(
+  token: string,
+  inviteCode: string,
+  expenseId: string,
+  userId: string,
+  isPaid: boolean,
+): Promise<void> {
+  await delay();
+  const account = accountFor(token);
+  const house = memberHouse(account, inviteCode);
+  const expense = house.expenses.find((e) => e.id === expenseId);
+  const split = expense?.splits.find((s) => s.userId === userId);
+  if (!expense || !split) throw new MessagingError('CONVERSATION_NOT_FOUND', 'Share not found.');
+  const isPayer = (name: string) => name.toLowerCase() === expense.paidByUsername.toLowerCase();
+  if (isPayer(split.username)) {
+    throw new MessagingError('INVALID_INPUT', 'The person who paid the bill has nothing to pay back.');
+  }
+  if (userId !== account.id && !isPayer(account.username)) {
+    throw new MessagingError('NOT_A_MEMBER', 'Only that roommate or the person who paid can change this share.');
+  }
+  split.isPaid = isPaid;
+}

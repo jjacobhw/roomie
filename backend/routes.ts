@@ -1039,6 +1039,58 @@ export function registerRoutes(app: Express, pool: Pool): void {
     response.status(204).end();
   }));
 
+  // Mark one person's share of an expense as paid back (or not). The person who owes it can mark
+  // their own share, and the person who paid the bill can mark anyone's. Body: { isPaid: boolean }.
+  app.patch('/conversations/:inviteCode/expenses/:expenseId/splits/:userId', authenticated(pool, async (request, response) => {
+    const inviteCode = routeParam(request, 'inviteCode');
+    const expenseId = routeParam(request, 'expenseId');
+    const userId = routeParam(request, 'userId');
+    const body: unknown = request.body;
+    if (!isRecord(body) || typeof body.isPaid !== 'boolean') {
+      response.status(400).json({ error: 'isPaid must be true or false.' });
+      return;
+    }
+    const access = await getConversationAccess(pool, inviteCode, request.authUser.id);
+    if (access !== 'member') {
+      response.status(access === 'not_found' ? 404 : 403).json({
+        error: access === 'not_found' ? 'Conversation not found.' : 'User is not a member of this conversation.',
+      });
+      return;
+    }
+    if (!UUID_PATTERN.test(expenseId) || !UUID_PATTERN.test(userId)) {
+      response.status(404).json({ error: 'Share not found.' });
+      return;
+    }
+
+    const found = await pool.query<{ paidBy: string }>(
+      `SELECT e.paid_by AS "paidBy"
+       FROM expense_splits es
+       JOIN expenses e ON e.id = es.expense_id
+       JOIN households h ON h.id = e.household_id
+       WHERE es.expense_id = $1 AND es.user_id = $2 AND h.invite_code = $3`,
+      [expenseId, userId, inviteCode]
+    );
+    if (found.rows.length === 0) {
+      response.status(404).json({ error: 'Share not found.' });
+      return;
+    }
+    const { paidBy } = found.rows[0];
+    if (userId === paidBy) {
+      response.status(400).json({ error: 'The person who paid the bill has nothing to pay back.' });
+      return;
+    }
+    if (request.authUser.id !== userId && request.authUser.id !== paidBy) {
+      response.status(403).json({ error: 'Only that roommate or the person who paid can change this share.' });
+      return;
+    }
+
+    await pool.query(
+      'UPDATE expense_splits SET is_paid = $3 WHERE expense_id = $1 AND user_id = $2',
+      [expenseId, userId, body.isPaid]
+    );
+    response.json({ split: { expenseId, userId, isPaid: body.isPaid } });
+  }));
+
   registerChoreRoutes(app, pool);
   registerExpenseRoutes(app, pool);
 }

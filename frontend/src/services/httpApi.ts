@@ -472,3 +472,18 @@ export async function deleteExpense(token: string, inviteCode: string, expenseId
     context: 'deleteExpense',
   });
 }
+
+// Mark one person's share of an expense as paid back (or not). Allowed for that roommate and for
+// the person who paid the bill.
+export async function setExpenseSharePaid(
+  token: string,
+  inviteCode: string,
+  expenseId: string,
+  userId: string,
+  isPaid: boolean,
+): Promise<void> {
+  await request('PATCH', `/conversations/${enc(inviteCode)}/expenses/${enc(expenseId)}/splits/${enc(userId)}`, {
+    token,
+    body: { isPaid },
+  });
+}
