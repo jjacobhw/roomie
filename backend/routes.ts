@@ -25,7 +25,7 @@ import { getConversations, getMessages } from './texting.ts';
 import { publicAttachments, type StoredAttachment } from './storage.ts';
 import { registerChoreRoutes } from './chores.ts';
 import { registerUploadRoutes } from './uploads.ts';
-import { registerNotificationRoutes } from './notifications.ts';
+import { notifyExpenseAdded, registerNotificationRoutes } from './notifications.ts';
 import { registerExpenseRoutes } from './expenses.ts';
 
 const SESSION_LIFETIME_DAYS = 30;
@@ -989,6 +989,7 @@ export function registerRoutes(app: Express, pool: Pool): void {
           splits: body.splits,
         },
       });
+      void notifyExpenseAdded(pool, expenseId, request.authUser);
     } catch (error) {
       await client.query('ROLLBACK');
       if (error instanceof Error && error.message === 'INVALID_SPLIT_DATA') {
