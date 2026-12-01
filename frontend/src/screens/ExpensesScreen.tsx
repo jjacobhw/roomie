@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -21,6 +21,7 @@ import { useReducedMotion } from '../hooks/useReducedMotion';
 import { getMembers } from '../services/messagingApi';
 import type { Expense } from '../types/expenses';
 import type { HouseholdMember } from '../types/messaging';
+import { countUnpaidExpenses } from '../utils/badges';
 import { canDeleteExpense, computeBalances, groupByDay } from '../utils/expenses';
 import { confirmAction } from '../utils/confirm';
 
@@ -30,11 +31,13 @@ type Props = {
   inviteCode: string;
   // The server says the session is no longer valid.
   onSessionExpired: () => void;
+  // Told how many expenses you still owe money on, for the badge on the Expenses tab.
+  onUnpaidCountChange?: (count: number) => void;
 };
 
 // Shared household expenses: the balance up top, then every expense newest first, and a button to add one.
-export function ExpensesScreen({ username, token, inviteCode, onSessionExpired }: Props) {
-  const { expenses, loading, loadError, refreshing, reload, refresh, create, remove } = useExpenses(
+export function ExpensesScreen({ username, token, inviteCode, onSessionExpired, onUnpaidCountChange }: Props) {
+  const { expenses, loading, loadError, refreshing, reload, refresh, create, remove, markPaid } = useExpenses(
     token,
     inviteCode,
     onSessionExpired,
@@ -94,6 +97,20 @@ export function ExpensesScreen({ username, token, inviteCode, onSessionExpired }
   }, [token, inviteCode]);
 
   const balance = useMemo(() => computeBalances(expenses, username), [expenses, username]);
+
+  // Keep the tab badge in step with the list (once it has loaded).
+  const unpaidCount = useMemo(() => countUnpaidExpenses(expenses, username), [expenses, username]);
+  const reportUnpaid = useRef(onUnpaidCountChange);
+  reportUnpaid.current = onUnpaidCountChange;
+  useEffect(() => {
+    if (!loading) reportUnpaid.current?.(unpaidCount);
+  }, [unpaidCount, loading]);
+
+  async function handleMarkPaid(expenseId: string, userId: string) {
+    setActionError(null);
+    const result = await markPaid(expenseId, userId);
+    if (!result.ok) setActionError(result.error);
+  }
   const groups = useMemo(() => groupByDay(expenses), [expenses]);
 
   function openSheet() {
@@ -153,6 +170,7 @@ export function ExpensesScreen({ username, token, inviteCode, onSessionExpired }
                       expense={expense}
                       me={username}
                       onDelete={() => handleDelete(expense)}
+                      onMarkPaid={(userId) => handleMarkPaid(expense.id, userId)}
                       onPress={() => toggle(expense.id)}
                       reduceMotion={reduceMotion}
                     />

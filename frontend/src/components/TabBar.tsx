@@ -36,7 +36,7 @@ export function TabBar<K extends string>({ tabs, active, onChange, bottomInset =
         return (
           <Pressable
             key={tab.key}
-            accessibilityLabel={tab.badge ? `${tab.label}, ${tab.badge} unread` : tab.label}
+            accessibilityLabel={tab.badge ? `${tab.label}, ${tab.badge} ${tab.key === 'chat' ? 'unread' : 'to do'}` : tab.label}
             accessibilityRole="tab"
             accessibilityState={{ selected }}
             onPress={() => onChange(tab.key)}

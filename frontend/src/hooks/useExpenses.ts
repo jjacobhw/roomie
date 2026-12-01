@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createExpense, deleteExpense, getExpenses } from '../services/messagingApi';
+import { createExpense, deleteExpense, getExpenses, setExpenseSharePaid } from '../services/messagingApi';
 import type { Expense, NewExpense } from '../types/expenses';
 import { MessagingError } from '../types/messaging';
+import { setSharePaid } from '../utils/badges';
 import { addExpense, removeExpense } from '../utils/expenses';
 
 const POLL_INTERVAL_MS = 10000; // so a roommate's new expense shows up without a manual refresh
@@ -113,5 +114,30 @@ export function useExpenses(token: string, inviteCode: string, onSessionExpired:
     [token, inviteCode, refresh],
   );
 
-  return { expenses, loading, loadError, refreshing, reload, refresh, create, remove };
+  // Mark a share paid back. It shows as paid at once; if the server refuses, the refresh that
+  // follows puts it back and the reason is returned.
+  const markPaid = useCallback(
+    async (expenseId: string, userId: string): Promise<ExpenseResult> => {
+      inFlight.current++;
+      changes.current++;
+      if (alive.current) setExpenses((current) => setSharePaid(current, expenseId, userId, true));
+      try {
+        await setExpenseSharePaid(token, inviteCode, expenseId, userId, true);
+        return { ok: true };
+      } catch (e) {
+        if (e instanceof MessagingError) {
+          if (e.code === 'UNAUTHENTICATED') expiredRef.current();
+          return { ok: false, error: e.message };
+        }
+        return { ok: false, error: 'Something went wrong' };
+      } finally {
+        inFlight.current--;
+        changes.current++;
+        refresh();
+      }
+    },
+    [token, inviteCode, refresh],
+  );
+
+  return { expenses, loading, loadError, refreshing, reload, refresh, create, remove, markPaid };
 }

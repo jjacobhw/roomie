@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -16,6 +16,7 @@ import { useChores } from '../hooks/useChores';
 import { getMembers } from '../services/messagingApi';
 import { CHORE_ITEM_MAX_LENGTH, CHORE_TITLE_MAX_LENGTH, ChoreList } from '../types/chores';
 import type { HouseholdMember } from '../types/messaging';
+import { countOpenChores } from '../utils/badges';
 import { assigneeChoices, assigneeLabel, canManageChoreList, choreProgress } from '../utils/chores';
 import { confirmAction } from '../utils/confirm';
 import { ProfileMenu } from '../components/ProfileMenu';
@@ -28,6 +29,8 @@ type Props = {
   // The server says the session is no longer valid.
   onSessionExpired: () => void;
   onUsernameChanged?: (user: AuthUser) => void;
+  // Told how many chores are still open on your lists and the house's, for the badge on the Chores tab.
+  onOpenCountChange?: (count: number) => void;
 };
 
 function formatTime(iso: string): string {
@@ -42,6 +45,7 @@ export function ChoresScreen({
   inviteCode,
   onSessionExpired,
   onUsernameChanged,
+  onOpenCountChange,
 }: Props) {
   const { lists, loading, loadError, toggle, addItem, createList, removeItem, removeList } = useChores(
     token,
@@ -49,6 +53,14 @@ export function ChoresScreen({
     username,
     onSessionExpired,
   );
+
+  // Keep the tab badge in step with the lists (once they have loaded).
+  const openCount = useMemo(() => countOpenChores(lists, username), [lists, username]);
+  const reportOpen = useRef(onOpenCountChange);
+  reportOpen.current = onOpenCountChange;
+  useEffect(() => {
+    if (!loading) reportOpen.current?.(openCount);
+  }, [openCount, loading]);
   // What's typed in each list's "add a chore" box, by list id.
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   // The "new list" form.

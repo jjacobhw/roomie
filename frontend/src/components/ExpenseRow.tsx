@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Animated, Easing, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors } from '../constants/colors';
 import type { Expense } from '../types/expenses';
+import { canMarkSharePaid } from '../utils/badges';
 import { describeShare, expenseSubtitle, formatCents } from '../utils/expenses';
 import { initial } from '../utils/members';
 import { ChevronDownIcon } from './icons';
@@ -17,6 +18,8 @@ type Props = {
   onDelete?: () => void;
   // Skip the animations when the phone asks for less motion.
   reduceMotion?: boolean;
+  // Marks one person's share as paid back. Without it, no "Mark paid" buttons are shown.
+  onMarkPaid?: (userId: string) => void;
 };
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -25,7 +28,7 @@ const useNativeDriver = Platform.OS !== 'web';
 
 // One expense: who paid, what for, and what it means for you. Tap to open it and see everyone's share;
 // the arrow on the right turns to show that it opens and closes.
-export function ExpenseRow({ expense, me, expanded, onPress, canDelete, deleting, onDelete, reduceMotion }: Props) {
+export function ExpenseRow({ expense, me, expanded, onPress, canDelete, deleting, onDelete, reduceMotion, onMarkPaid }: Props) {
   const share = describeShare(expense, me);
   const tone = share.kind === 'lent' ? colors.avatarText : share.kind === 'owe' ? colors.error : colors.textFaint;
   const amountText = share.cents > 0 ? formatCents(share.cents) : null;
@@ -80,6 +83,7 @@ export function ExpenseRow({ expense, me, expanded, onPress, canDelete, deleting
           expense={expense}
           me={me}
           onDelete={onDelete}
+          onMarkPaid={onMarkPaid}
           reduceMotion={reduceMotion}
         />
       )}
@@ -95,8 +99,9 @@ function Shares({
   canDelete,
   deleting,
   onDelete,
+  onMarkPaid,
   reduceMotion,
-}: Pick<Props, 'expense' | 'me' | 'canDelete' | 'deleting' | 'onDelete' | 'reduceMotion'>) {
+}: Pick<Props, 'expense' | 'me' | 'canDelete' | 'deleting' | 'onDelete' | 'onMarkPaid' | 'reduceMotion'>) {
   const appear = useRef(new Animated.Value(reduceMotion ? 1 : 0)).current;
   useEffect(() => {
     Animated.timing(appear, {
@@ -113,14 +118,29 @@ function Shares({
       {expense.splits.map((split) => {
         const isPayer = sameName(split.username, expense.paidByUsername);
         const status = isPayer ? 'paid the bill' : split.isPaid ? 'paid back' : 'not paid yet';
+        const isMe = sameName(split.username, me);
+        const canMark =
+          !!onMarkPaid && !split.isPaid && split.amountCents > 0 && canMarkSharePaid(expense, split.username, me);
         return (
           <View key={split.userId} style={styles.splitRow}>
             <Text style={styles.splitName}>
-              {sameName(split.username, me) ? 'You' : split.username} · {formatCents(split.amountCents)}
+              {isMe ? 'You' : split.username} · {formatCents(split.amountCents)}
             </Text>
-            <Text numberOfLines={1} style={[styles.splitStatus, !isPayer && !split.isPaid && styles.splitOwes]}>
-              {status}
-            </Text>
+            {canMark ? (
+              <Pressable
+                accessibilityLabel={isMe ? `Mark your share of ${expense.title} as paid` : `Mark ${split.username}'s share as paid`}
+                accessibilityRole="button"
+                hitSlop={8}
+                onPress={() => onMarkPaid?.(split.userId)}
+                style={styles.markPaid}
+              >
+                <Text style={styles.markPaidText}>{isMe ? 'I paid' : 'Mark paid'}</Text>
+              </Pressable>
+            ) : (
+              <Text numberOfLines={1} style={[styles.splitStatus, !isPayer && !split.isPaid && styles.splitOwes]}>
+                {status}
+              </Text>
+            )}
           </View>
         );
       })}
@@ -223,6 +243,19 @@ const styles = StyleSheet.create({
   splitOwes: {
     color: colors.error,
     fontWeight: '600',
+  },
+  markPaid: {
+    flexShrink: 0,
+    marginLeft: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 10,
+    backgroundColor: colors.error,
+  },
+  markPaidText: {
+    color: colors.onPrimary,
+    fontSize: 12,
+    fontWeight: '700',
   },
   deleteButton: {
     alignSelf: 'flex-end',

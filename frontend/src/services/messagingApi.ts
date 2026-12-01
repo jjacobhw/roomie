@@ -32,3 +32,4 @@ export const renameUsername = api.renameUsername;
 export const getExpenses = api.getExpenses;
 export const createExpense = api.createExpense;
 export const deleteExpense = api.deleteExpense;
+export const setExpenseSharePaid = api.setExpenseSharePaid;
