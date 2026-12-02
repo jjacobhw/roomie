@@ -69,8 +69,17 @@ houses.set('DEMO12', {
       createdBy: 'Austin ligmarche',
       createdAt: new Date().toISOString(),
       items: [
-        { id: 'seed-item-1', text: 'Take out the trash', isDone: false, doneBy: null, doneAt: null, createdAt: new Date().toISOString() },
-        { id: 'seed-item-2', text: 'Wipe the counters', isDone: true, doneBy: 'Austin ligmarche', doneAt: new Date().toISOString(), createdAt: new Date().toISOString() },
+        {
+          id: 'seed-item-1',
+          text: 'Take out the trash',
+          isDone: false,
+          doneBy: null,
+          doneAt: null,
+          // Added two days ago, due tomorrow night, so the demo shows a yellow time bar.
+          createdAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
+          dueAt: new Date(new Date().setHours(23, 59, 0, 0) + 24 * 60 * 60 * 1000).toISOString(),
+        },
+        { id: 'seed-item-2', text: 'Wipe the counters', isDone: true, doneBy: 'Austin ligmarche', doneAt: new Date().toISOString(), createdAt: new Date().toISOString(), dueAt: null },
       ],
     },
   ],
@@ -486,7 +495,12 @@ export async function deleteChoreList(token: string, listId: string): Promise<vo
   house.choreLists = house.choreLists.filter((l) => l !== list);
 }
 
-export async function createChoreItem(token: string, listId: string, text: string): Promise<ChoreItem> {
+export async function createChoreItem(
+  token: string,
+  listId: string,
+  text: string,
+  dueAt: string | null = null,
+): Promise<ChoreItem> {
   await delay();
   const account = accountFor(token);
   const { list } = listAndHouse(account, listId);
@@ -502,6 +516,7 @@ export async function createChoreItem(token: string, listId: string, text: strin
     doneBy: null,
     doneAt: null,
     createdAt: new Date().toISOString(),
+    dueAt,
   };
   list.items.push(item);
   return { ...item };
