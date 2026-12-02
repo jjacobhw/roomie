@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { colors } from './src/constants/colors';
@@ -7,6 +7,7 @@ import { HouseholdInfoScreen } from './src/screens/HouseholdInfoScreen';
 import { JoinScreen } from './src/screens/JoinScreen';
 import { MainTabs } from './src/screens/MainTabs';
 import { getMyConversation, signOut } from './src/services/messagingApi';
+import { enablePushNotifications, signOutWithPush } from './src/services/pushNotifications';
 import { Session } from './src/types/messaging';
 
 // Which screen shows depends on two things (so no navigation library is needed yet):
@@ -78,9 +79,17 @@ function AppContent() {
     setShowInfo(false);
   }, []);
 
-  // Log out: tell the server to forget the token (best effort), then go back to sign in.
+  // US-4-T-12: once signed in, ask to send this phone notifications (chores, expenses) and register
+  // it with the server. Runs again only for a new session; does nothing on web or with fake data.
+  const sessionToken = session?.token;
+  useEffect(() => {
+    if (sessionToken) void enablePushNotifications(sessionToken);
+  }, [sessionToken]);
+
+  // Log out: stop this phone's notifications, then tell the server to forget the session
+  // (both best effort, in that order), and go back to sign in straight away.
   const handleLogout = useCallback(() => {
-    if (session) signOut(session.token).catch(() => {});
+    if (session) signOutWithPush(session.token, signOut).catch(() => {});
     reset();
   }, [session, reset]);
 
