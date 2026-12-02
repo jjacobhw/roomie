@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { colors } from '../constants/colors';
+import { DueDatePicker } from '../components/DueDatePicker';
 import { USING_MOCK } from '../config';
 import { useChores } from '../hooks/useChores';
 import { getMembers } from '../services/messagingApi';
@@ -24,7 +25,16 @@ import {
   dueDateFor,
   type DeadlineChoiceKey,
 } from '../utils/deadlines';
-import { assigneeChoices, assigneeLabel, canManageChoreList, choreProgress } from '../utils/chores';
+import {
+  assigneeChoices,
+  assigneeLabel,
+  canManageChoreList,
+  choreProgress,
+  choreTimeLabel,
+  defaultDueDate,
+  dueAtProblem,
+  whenLabel,
+} from '../utils/chores';
 import { confirmAction } from '../utils/confirm';
 import { ProfileMenu } from '../components/ProfileMenu';
 import type { AuthUser } from '../types/messaging';
@@ -39,10 +49,6 @@ type Props = {
   // Told how many chores are still open on your lists and the house's, for the badge on the Chores tab.
   onOpenCountChange?: (count: number) => void;
 };
-
-function formatTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-}
 
 // The household's chore lists, loaded from the server and refreshed every few seconds so a
 // roommate's checkmark shows up here too.
@@ -71,7 +77,11 @@ export function ChoresScreen({
   // What's typed in each list's "add a chore" box, by list id.
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   // The deadline picked for the next chore in each list, by list id. Missing means none.
-  const [dueChoices, setDueChoices] = useState<Record<string, DeadlineChoiceKey>>({});
+  // 'custom' means an exact time picked with "Pick a time…", kept in customDue.
+  const [dueChoices, setDueChoices] = useState<Record<string, DeadlineChoiceKey | 'custom'>>({});
+  const [customDue, setCustomDue] = useState<Record<string, Date>>({});
+  // Which list the "Pick a time…" picker is open for, or null when it's closed.
+  const [pickingFor, setPickingFor] = useState<string | null>(null);
   // The time bars move on their own, so redraw them every minute.
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -133,11 +143,39 @@ export function ChoresScreen({
     if (!result.ok) setActionError(result.error);
   }
 
+  function handlePickDue(picked: Date) {
+    const listId = pickingFor;
+    setPickingFor(null);
+    if (listId === null) return;
+    const problem = dueAtProblem(picked, new Date());
+    if (problem) {
+      setActionError(problem);
+      return;
+    }
+    setActionError(null);
+    setCustomDue((current) => ({ ...current, [listId]: picked }));
+    setDueChoices((current) => ({ ...current, [listId]: 'custom' }));
+  }
+
   async function handleAddItem(listId: string) {
     const text = (drafts[listId] ?? '').trim();
     if (text === '') return;
+    const choice = dueChoices[listId] ?? 'none';
+    let dueAt: string | null;
+    if (choice === 'custom') {
+      const picked = customDue[listId];
+      // The picked time may have passed while the chore was being typed.
+      const problem = dueAtProblem(picked, new Date());
+      if (problem) {
+        setActionError(problem);
+        return;
+      }
+      dueAt = picked.toISOString();
+    } else {
+      dueAt = dueDateFor(choice);
+    }
     setActionError(null);
-    const result = await addItem(listId, text, dueDateFor(dueChoices[listId] ?? 'none'));
+    const result = await addItem(listId, text, dueAt);
     if (result.ok) {
       setDrafts((current) => ({ ...current, [listId]: '' }));
       setDueChoices((current) => ({ ...current, [listId]: 'none' }));
@@ -232,22 +270,14 @@ export function ChoresScreen({
                         </View>
                         <View style={styles.itemCopy}>
                           <Text style={[styles.itemText, item.isDone && styles.itemTextDone]}>{item.text}</Text>
-                          {item.isDone && item.doneBy && item.doneAt && (
-                            <Text style={styles.itemMeta}>
-                              Done by {item.doneBy === username ? 'you' : item.doneBy} at {formatTime(item.doneAt)}
-                            </Text>
-                          )}
+                          <Text style={styles.itemMeta}>{choreTimeLabel(item, username, now)}</Text>
                           {!item.isDone && <DeadlineBar createdAt={item.createdAt} dueAt={item.dueAt} now={now} />}
                         </View>
                       </Pressable>
                     ) : (
                       <View style={styles.itemCopy}>
                         <Text style={[styles.itemText, item.isDone && styles.itemTextDone]}>{item.text}</Text>
-                        {item.isDone && item.doneBy && item.doneAt && (
-                          <Text style={styles.itemMeta}>
-                            Done by {item.doneBy === username ? 'you' : item.doneBy} at {formatTime(item.doneAt)}
-                          </Text>
-                        )}
+                        <Text style={styles.itemMeta}>{choreTimeLabel(item, username, now)}</Text>
                         {!item.isDone && <DeadlineBar createdAt={item.createdAt} dueAt={item.dueAt} now={now} />}
                       </View>
                     )}
@@ -305,6 +335,25 @@ export function ChoresScreen({
                           </Pressable>
                         );
                       })}
+                      {(() => {
+                        const selected = dueChoices[list.id] === 'custom' && customDue[list.id] !== undefined;
+                        const label = selected ? capitalize(whenLabel(customDue[list.id].toISOString(), now)) : 'Pick a time…';
+                        return (
+                          <Pressable
+                            accessibilityHint="Opens a calendar to pick an exact date and time"
+                            accessibilityLabel={selected ? `Deadline: ${label}. Tap to change` : 'Deadline: pick a date and time'}
+                            accessibilityRole="radio"
+                            accessibilityState={{ selected }}
+                            onPress={() => {
+                              setActionError(null);
+                              setPickingFor(list.id);
+                            }}
+                            style={[styles.dueChip, selected && styles.chipSelected]}
+                          >
+                            <Text style={[styles.dueChipText, selected && styles.chipTextSelected]}>{label}</Text>
+                          </Pressable>
+                        );
+                      })()}
                     </View>
 
                     <Pressable
@@ -368,8 +417,20 @@ export function ChoresScreen({
           )}
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <DueDatePicker
+        initial={(pickingFor !== null && customDue[pickingFor]) || defaultDueDate(now)}
+        onCancel={() => setPickingFor(null)}
+        onPick={handlePickDue}
+        visible={pickingFor !== null}
+      />
     </View>
   );
+}
+
+// "tomorrow 6:30 PM" -> "Tomorrow 6:30 PM", for the chip.
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 // The time bar under a chore with a deadline: it fills up as the deadline gets closer and turns

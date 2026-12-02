@@ -14,9 +14,10 @@ import { ExpensesScreen } from './ExpensesScreen';
 
 type TabKey = 'chat' | 'chores' | 'expenses';
 
+// Left to right in the bar. Chat sits in the middle, where it's easiest to reach.
 const TABS: Tab<TabKey>[] = [
-  { key: 'chat', label: 'Chat', icon: (props) => <ChatIcon {...props} /> },
   { key: 'chores', label: 'Chores', icon: (props) => <CheckSquareIcon {...props} /> },
+  { key: 'chat', label: 'Chat', icon: (props) => <ChatIcon {...props} /> },
   { key: 'expenses', label: 'Expenses', icon: (props) => <CashCoinIcon {...props} /> },
 ];
 
