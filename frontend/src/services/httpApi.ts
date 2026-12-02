@@ -194,6 +194,16 @@ export async function signOut(token: string): Promise<void> {
   await request('DELETE', '/sessions', { token });
 }
 
+// US-4-T-12: tell the server this phone's Expo push token, so it can send notifications here.
+export async function registerPushToken(token: string, pushToken: string, platform: 'ios' | 'android'): Promise<void> {
+  await request('POST', '/push-tokens', { token, body: { token: pushToken, platform } });
+}
+
+// US-4-T-12: stop notifications to this phone (on log out, while the session still works).
+export async function unregisterPushToken(token: string, pushToken: string): Promise<void> {
+  await request('DELETE', '/push-tokens', { token, body: { token: pushToken } });
+}
+
 export async function changeUsername(token: string, username: string): Promise<AuthUser> {
   const data = await request('PATCH', '/users/me', {
     token,

@@ -193,6 +193,22 @@ export async function signInWithGoogle(_idToken: string): Promise<Session> {
   return startSession(account);
 }
 
+// US-4-T-12: fake-data mode has no server to notify, so it only remembers the tokens.
+// Like the real routes, they need a valid session.
+const pushTokens = new Map<string, { username: string; platform: 'ios' | 'android' }>();
+
+export async function registerPushToken(token: string, pushToken: string, platform: 'ios' | 'android'): Promise<void> {
+  await delay();
+  const account = accountFor(token);
+  pushTokens.set(pushToken, { username: account.username, platform });
+}
+
+export async function unregisterPushToken(token: string, pushToken: string): Promise<void> {
+  await delay();
+  const account = accountFor(token);
+  if (pushTokens.get(pushToken)?.username === account.username) pushTokens.delete(pushToken);
+}
+
 export async function signOut(token: string): Promise<void> {
   await delay();
   accountFor(token);
