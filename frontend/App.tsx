@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { colors } from './src/constants/colors';
@@ -7,7 +7,9 @@ import { HouseholdInfoScreen } from './src/screens/HouseholdInfoScreen';
 import { JoinScreen } from './src/screens/JoinScreen';
 import { MainTabs } from './src/screens/MainTabs';
 import { getMyConversation, signOut } from './src/services/messagingApi';
-import { Session } from './src/types/messaging';
+import { USING_MOCK } from './src/config';
+import { clearSession, loadSession, saveSession } from './src/services/sessionStore';
+import { MessagingError, Session } from './src/types/messaging';
 
 // Which screen shows depends on two things (so no navigation library is needed yet):
 //   session      null -> sign in / sign up
@@ -20,11 +22,14 @@ function AppContent() {
   const [showInfo, setShowInfo] = useState(false);
   // True while we ask the server whether the user already belongs to a household.
   const [checking, setChecking] = useState(false);
+  // True at launch while we look for a saved session to resume (not in fake-data mode: its tokens don't survive a reload).
+  const [restoring, setRestoring] = useState(!USING_MOCK);
   // Lets a slow answer be ignored if the user has already signed out (or in as someone else).
   const attempt = useRef(0);
 
   const handleAuthenticated = useCallback((newSession: Session) => {
     const thisAttempt = ++attempt.current;
+    if (!USING_MOCK) void saveSession(newSession);
     setSession(newSession);
     setInviteCode(null);
     setHouseholdName(null);
@@ -47,11 +52,37 @@ function AppContent() {
 
   const reset = useCallback(() => {
     attempt.current++;
+    void clearSession();
     setSession(null);
     setInviteCode(null);
     setHouseholdName(null);
     setShowInfo(false);
     setChecking(false);
+  }, []);
+
+  // Resume a saved session at launch. If the server says it has expired, forget it; if we just
+  // couldn't reach the server, show sign in but keep it for next time.
+  useEffect(() => {
+    if (USING_MOCK) return;
+    let cancelled = false;
+    (async () => {
+      const saved = await loadSession();
+      if (saved) {
+        try {
+          const household = await getMyConversation(saved.token);
+          if (cancelled) return;
+          setSession(saved);
+          setInviteCode(household?.inviteCode ?? null);
+          setHouseholdName(household?.name || null);
+        } catch (e) {
+          if (e instanceof MessagingError && e.code === 'UNAUTHENTICATED') await clearSession();
+        }
+      }
+      if (!cancelled) setRestoring(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // After create / join, show the chat at once and fill in the household's name when it arrives.
@@ -85,10 +116,21 @@ function AppContent() {
   }, [session, reset]);
 
   const handleUsernameChanged = useCallback((user: Session['user']) => {
-    setSession((current) => current
-      ? { ...current, user: { ...current.user, ...user } }
-      : current);
+    setSession((current) => {
+      if (!current) return current;
+      const updated = { ...current, user: { ...current.user, ...user } };
+      if (!USING_MOCK) void saveSession(updated);
+      return updated;
+    });
   }, []);
+
+  if (restoring) {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background }}>
+        <ActivityIndicator color={colors.primary} />
+      </View>
+    );
+  }
 
   if (!session) {
     return <AuthScreen onAuthenticated={handleAuthenticated} />;
