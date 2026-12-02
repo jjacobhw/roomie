@@ -30,6 +30,7 @@ export function useUnreadMessages(
   // True once the first batch of messages has arrived (before that there is nothing to mark as seen).
   const loaded = useRef(false);
 
+  // Works out the new count from the latest messages (see advanceUnread) and shows it.
   const apply = useCallback((messages: Message[], open: boolean) => {
     state.current = advanceUnread(state.current, messages, usernameRef.current, open);
     setUnread(state.current.unread);
@@ -42,6 +43,7 @@ export function useUnreadMessages(
     loaded.current = false;
     setUnread(0);
 
+    // Asks the server for the messages and updates the count. Runs once now, then on a timer.
     async function refresh() {
       try {
         const messages = await getMessages(token, inviteCode);

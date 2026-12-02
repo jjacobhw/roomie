@@ -13,6 +13,7 @@ export type UnreadState = {
 
 export const INITIAL_UNREAD_STATE: UnreadState = { started: false, lastSeen: null, unread: 0 };
 
+// True when two usernames are the same person, ignoring extra spaces and capital letters.
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 // The newest valid timestamp (by time, not by position in the list), or null if there is none.

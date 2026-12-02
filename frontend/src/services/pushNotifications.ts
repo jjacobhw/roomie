@@ -28,6 +28,7 @@ if (Platform.OS !== 'web') {
   });
 }
 
+// Expo's permission answer as one of our three words; anything unexpected counts as "not decided yet".
 function asStatus(status: string): PermissionStatus {
   return status === 'granted' || status === 'denied' ? status : 'undetermined';
 }

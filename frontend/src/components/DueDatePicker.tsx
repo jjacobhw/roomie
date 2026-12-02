@@ -23,6 +23,8 @@ export function DueDatePicker(props: Props) {
   return Platform.OS === 'android' ? <AndroidDuePicker {...props} /> : <SheetDuePicker {...props} />;
 }
 
+// Android: opens the system date dialog, then the system time dialog, and joins the two into
+// one date and time. Draws nothing itself (the dialogs are the system's own).
 function AndroidDuePicker({ visible, initial, onPick, onCancel }: Props) {
   // The dialogs call back later; always reach the latest callbacks.
   const callbacks = useRef({ onPick, onCancel });
@@ -55,6 +57,8 @@ function AndroidDuePicker({ visible, initial, onPick, onCancel }: Props) {
   return null;
 }
 
+// iOS and web: a sheet that slides up from the bottom with the picker, a message if the time has
+// passed, and Cancel / "Set due time" buttons. "Set due time" stays disabled until the time is OK.
 function SheetDuePicker({ visible, initial, onPick, onCancel }: Props) {
   const insets = useSafeAreaInsets();
   const [draft, setDraft] = useState(initial);
@@ -126,6 +130,7 @@ function SheetDuePicker({ visible, initial, onPick, onCancel }: Props) {
   );
 }
 
+// The times the picker allows: from now until about a year from now.
 function dueRange(): { min: Date; max: Date } {
   const now = new Date();
   return { min: now, max: new Date(now.getTime() + CHORE_DUE_MAX_AHEAD_MS) };

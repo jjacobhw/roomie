@@ -52,6 +52,7 @@ export function removeChoreList(lists: ChoreList[], listId: string): ChoreList[]
   return lists.some((list) => list.id === listId) ? lists.filter((list) => list.id !== listId) : lists;
 }
 
+// How far along a list is, for the "2 of 5 done" line and the progress bar.
 export function choreProgress(list: ChoreList): { done: number; total: number } {
   return { done: list.items.filter((item) => item.isDone).length, total: list.items.length };
 }
@@ -60,6 +61,8 @@ export function choreProgress(list: ChoreList): { done: number; total: number } 
 // assignee is the username to send to the server, or null for the whole household.
 export type AssigneeChoice = { key: string; label: string; assignee: string | null };
 
+// True when two usernames are the same person: extra spaces and capital letters don't matter,
+// because the server treats "Max" and "max" as one account.
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 // The choices for a new list: Me first, then every other roommate by name (ignoring case),
@@ -114,6 +117,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // How many calendar days `date` is after `now` in the phone's time zone (0 = same day,
 // 1 = tomorrow, -1 = yesterday). Rounding absorbs the 23- and 25-hour daylight saving days.
 function calendarDaysFrom(now: Date, date: Date): number {
+  // Midnight at the start of that day, in the phone's time zone.
   const startOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   return Math.round((startOf(date) - startOf(now)) / DAY_MS);
 }
@@ -148,6 +152,7 @@ export function choreTimeLabel(item: ChoreItem, username: string, now: Date, loc
   return `Added ${whenLabel(item.createdAt, now, locale)}`;
 }
 
+// 7 -> "07", so months, days, hours and minutes always have two digits.
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
 // The web preview's date box (<input type="datetime-local">) reads and writes local times as
