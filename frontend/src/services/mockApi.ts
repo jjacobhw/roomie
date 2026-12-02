@@ -25,7 +25,6 @@ import type {
   Session,
   UploadedAttachment,
 } from '../types/messaging.ts';
-import { dueAtProblem } from '../utils/chores.ts';
 import { sortMembers } from '../utils/members.ts';
 
 const FAKE_NETWORK_DELAY_MS = 250;
@@ -76,9 +75,9 @@ houses.set('DEMO12', {
           isDone: false,
           doneBy: null,
           doneAt: null,
-          createdAt: new Date().toISOString(),
-          // Due tomorrow at 8 PM, so the sample shows what a due time looks like.
-          dueAt: new Date(new Date().setHours(44, 0, 0, 0)).toISOString(),
+          // Added two days ago, due tomorrow night, so the demo shows a yellow time bar.
+          createdAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
+          dueAt: new Date(new Date().setHours(23, 59, 0, 0) + 24 * 60 * 60 * 1000).toISOString(),
         },
         { id: 'seed-item-2', text: 'Wipe the counters', isDone: true, doneBy: 'Austin ligmarche', doneAt: new Date().toISOString(), createdAt: new Date().toISOString(), dueAt: null },
       ],
@@ -500,7 +499,7 @@ export async function createChoreItem(
   token: string,
   listId: string,
   text: string,
-  dueAt: Date | null = null,
+  dueAt: string | null = null,
 ): Promise<ChoreItem> {
   await delay();
   const account = accountFor(token);
@@ -510,9 +509,6 @@ export async function createChoreItem(
   if (body.length < 1 || body.length > CHORE_ITEM_MAX_LENGTH) {
     throw new MessagingError('INVALID_INPUT', `text must be between 1 and ${CHORE_ITEM_MAX_LENGTH} characters.`);
   }
-  // Same rules the server uses for the due time.
-  const problem = dueAt === null ? null : dueAtProblem(dueAt, new Date());
-  if (problem) throw new MessagingError('INVALID_INPUT', problem);
   const item: ChoreItem = {
     id: String(nextChoreItemId++),
     text: body,
@@ -520,7 +516,7 @@ export async function createChoreItem(
     doneBy: null,
     doneAt: null,
     createdAt: new Date().toISOString(),
-    dueAt: dueAt === null ? null : dueAt.toISOString(),
+    dueAt,
   };
   list.items.push(item);
   return { ...item };
@@ -611,3 +607,25 @@ export async function deleteExpense(token: string, inviteCode: string, expenseId
   house.expenses = house.expenses.filter((e) => e !== expense);
 }
 
+export async function setExpenseSharePaid(
+  token: string,
+  inviteCode: string,
+  expenseId: string,
+  userId: string,
+  isPaid: boolean,
+): Promise<void> {
+  await delay();
+  const account = accountFor(token);
+  const house = memberHouse(account, inviteCode);
+  const expense = house.expenses.find((e) => e.id === expenseId);
+  const split = expense?.splits.find((s) => s.userId === userId);
+  if (!expense || !split) throw new MessagingError('CONVERSATION_NOT_FOUND', 'Share not found.');
+  const isPayer = (name: string) => name.toLowerCase() === expense.paidByUsername.toLowerCase();
+  if (isPayer(split.username)) {
+    throw new MessagingError('INVALID_INPUT', 'The person who paid the bill has nothing to pay back.');
+  }
+  if (userId !== account.id && !isPayer(account.username)) {
+    throw new MessagingError('NOT_A_MEMBER', 'Only that roommate or the person who paid can change this share.');
+  }
+  split.isPaid = isPaid;
+}

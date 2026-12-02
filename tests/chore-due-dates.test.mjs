@@ -1,11 +1,11 @@
-// Chore due dates: the server checks the optional dueAt sent when adding a chore,
-// saves it, and sends it back. Runs the real chore routes against a fake pg pool.
+// US-4-T-13: each chore item can store an optional due date and time (dueAt).
+// The chore routes run against a fake pg pool, so no database or server is needed.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createRequire, register } from 'node:module';
 import test from 'node:test';
 
-// The backend's own imports leave off ".ts"; this lets plain Node load them.
+// Lets `node --experimental-strip-types --test` load backend files whose imports leave off ".ts".
 register(
   'data:text/javascript,' + encodeURIComponent(`
     export async function resolve(specifier, context, next) {
@@ -22,189 +22,177 @@ register(
   `)
 );
 
-const { parseDueAt, registerChoreRoutes } = await import('../backend/chores.ts');
-const require = createRequire(new URL('../backend/package.json', import.meta.url));
-const express = require('express');
+const { registerChoreRoutes } = await import('../backend/chores.ts');
+const express = createRequire(new URL('../backend/package.json', import.meta.url))('express');
 
-const NOW = new Date('2026-11-19T12:00:00.000Z');
-const MINUTE = 60 * 1000;
-const DAY = 24 * 60 * MINUTE;
+const ALICE = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', username: 'alice' };
+const INVITE_CODE = 'BEACH1';
 const LIST_ID = '22222222-2222-4222-8222-222222222222';
-const ME = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', username: 'alice' };
+const CREATED = new Date('2026-12-01T10:00:00.000Z');
+const STORED_DUE = new Date('2026-12-05T07:59:00.000Z');
+const DUE_AT_ERROR = 'dueAt must be a date and time (ISO string) within 366 days, or null.';
 
-// ---- parseDueAt -------------------------------------------------------------------------------
+// The fake database only returns due_at when the query actually selects it.
+const selectsDueAt = (sql) => /due_at AS "dueAt"/.test(sql);
 
-test('no due time: leaving dueAt out or sending null both mean none', () => {
-  assert.deepEqual(parseDueAt(undefined, NOW), { ok: true, dueAt: null });
-  assert.deepEqual(parseDueAt(null, NOW), { ok: true, dueAt: null });
-});
-
-test('a due time in the future is accepted as that exact moment', () => {
-  const result = parseDueAt('2026-11-21T18:00:00.000Z', NOW);
-  assert.equal(result.ok, true);
-  assert.equal(result.dueAt.toISOString(), '2026-11-21T18:00:00.000Z');
-});
-
-test('a due time written with a time zone offset means the same moment', () => {
-  // 10:00 in California (UTC-8) is 18:00 UTC.
-  assert.equal(parseDueAt('2026-11-21T10:00-08:00', NOW).dueAt.toISOString(), '2026-11-21T18:00:00.000Z');
-});
-
-test('anything that is not an ISO date and time with a time zone is rejected', () => {
-  for (const bad of [
-    '',
-    'tomorrow',
-    '2026-11-21', // no time
-    '2026-11-21T18:00:00', // no time zone: which 6pm?
-    '11/21/2026 6:00 PM',
-    1795370400000, // a number, not a string
-    true,
-    { at: '2026-11-21T18:00:00Z' },
-  ]) {
-    const result = parseDueAt(bad, NOW);
-    assert.equal(result.ok, false, `${JSON.stringify(bad)} should be rejected`);
-    assert.match(result.error, /dueAt must be a date and time/);
-  }
-});
-
-test('dates that do not exist are rejected instead of rolling over', () => {
-  for (const bad of [
-    '2027-02-30T10:00:00Z', // JavaScript alone would turn this into Mar 2
-    '2026-11-31T10:00:00Z',
-    '2026-13-01T10:00:00Z',
-    '2026-11-21T24:00:00Z', // JavaScript alone would accept this as midnight
-    '2026-11-21T18:60:00Z',
-    '2026-11-21T18:00:61Z',
-    '2026-11-00T10:00:00Z',
-  ]) {
-    assert.equal(parseDueAt(bad, NOW).ok, false, `${bad} should be rejected`);
-  }
-  // Leap day exists in 2028.
-  assert.equal(parseDueAt('2028-02-29T10:00:00Z', new Date('2028-01-01T00:00:00Z')).ok, true);
-});
-
-test('a due time in the past is rejected, allowing a few minutes for clock differences', () => {
-  const at = (offsetMs) => new Date(NOW.getTime() + offsetMs).toISOString();
-  assert.equal(parseDueAt(at(-4 * MINUTE), NOW).ok, true);
-  assert.equal(parseDueAt(at(-5 * MINUTE), NOW).ok, true);
-  const tooOld = parseDueAt(at(-6 * MINUTE), NOW);
-  assert.equal(tooOld.ok, false);
-  assert.equal(tooOld.error, 'dueAt cannot be in the past.');
-});
-
-test('a due time more than a year ahead is rejected', () => {
-  const at = (offsetMs) => new Date(NOW.getTime() + offsetMs).toISOString();
-  assert.equal(parseDueAt(at(365 * DAY), NOW).ok, true);
-  assert.equal(parseDueAt(at(366 * DAY), NOW).ok, true);
-  const tooFar = parseDueAt(at(366 * DAY + MINUTE), NOW);
-  assert.equal(tooFar.ok, false);
-  assert.equal(tooFar.error, 'dueAt must be within a year from now.');
-});
-
-// ---- POST /chores/:listId/items ---------------------------------------------------------------
-
-// Runs the chore routes with a fake database that remembers the chores inserted.
 async function withApi(run) {
-  const inserted = [];
+  const writes = [];
   const query = async (sql, params = []) => {
-    if (/FROM user_sessions/i.test(sql)) return { rows: [ME], rowCount: 1 };
-    // Access check: the list exists, I'm in the household, and it's assigned to me
-    // (only the assigned roommate may add chores to a list).
-    if (/AS "isMember"\s+FROM chore_lists/i.test(sql)) {
-      const found = params[0] === LIST_ID;
-      return { rows: found ? [{ isMember: true, assignedTo: ME.id }] : [], rowCount: found ? 1 : 0 };
-    }
+    if (/FROM user_sessions/i.test(sql)) return { rows: [ALICE], rowCount: 1 };
+    if (/AS "exists"/.test(sql)) return { rows: [{ exists: true, isMember: true }], rowCount: 1 };
+    if (/AS "isMember"/.test(sql)) return { rows: [{ isMember: true, assignedTo: null }], rowCount: 1 };
     if (/INSERT INTO chore_items/i.test(sql)) {
-      const [listId, text, createdBy, dueAt] = params;
-      inserted.push({ listId, text, createdBy, dueAt });
-      const row = {
-        id: String(inserted.length),
-        text,
-        isDone: false,
-        doneBy: null,
-        doneAt: null,
-        createdAt: new Date('2026-11-19T12:00:00.000Z'),
-        dueAt,
-      };
+      writes.push({ sql, params });
+      const row = { id: '7', text: params[1], isDone: false, doneBy: null, doneAt: null, createdAt: CREATED };
+      if (selectsDueAt(sql)) row.dueAt = params[3] ? new Date(params[3]) : null;
       return { rows: [row], rowCount: 1 };
     }
-    // The "new chore" notification looks the list up; an empty answer means nobody is notified.
+    if (/UPDATE chore_items/i.test(sql)) {
+      writes.push({ sql, params });
+      // params: [itemId, isDone or null, userId, change dueAt?, new dueAt]
+      const row = { id: '7', text: 'Trash', isDone: params[1] ?? false, doneBy: null, doneAt: null, createdAt: CREATED };
+      if (selectsDueAt(sql)) row.dueAt = params[3] ? (params[4] ? new Date(params[4]) : null) : STORED_DUE;
+      return { rows: [row], rowCount: 1 };
+    }
+    if (/FROM chore_lists cl/i.test(sql) && /ORDER BY cl\.created_at/i.test(sql)) {
+      return { rows: [{ id: LIST_ID, title: 'Kitchen', assignee: null, createdBy: 'alice', createdAt: CREATED }], rowCount: 1 };
+    }
+    if (/FROM chore_items ci/i.test(sql) && /ORDER BY ci\.created_at/i.test(sql)) {
+      const due = { listId: LIST_ID, id: '7', text: 'Trash', isDone: false, doneBy: null, doneAt: null, createdAt: CREATED };
+      const none = { listId: LIST_ID, id: '8', text: 'Dishes', isDone: false, doneBy: null, doneAt: null, createdAt: CREATED };
+      if (selectsDueAt(sql)) { due.dueAt = STORED_DUE; none.dueAt = null; }
+      return { rows: [due, none], rowCount: 2 };
+    }
+    // The new-chore notification looks up the list afterwards; nothing to send in these tests.
     if (/FROM chore_lists WHERE id = \$1/i.test(sql)) return { rows: [], rowCount: 0 };
     throw new Error(`Unexpected query in test: ${sql}`);
   };
-  const pool = { query, async connect() { return { query, release() {} }; } };
-
   const app = express();
   app.use(express.json());
-  registerChoreRoutes(app, pool);
+  registerChoreRoutes(app, { query, async connect() { return { query, release() {} }; } });
   const server = app.listen(0);
   await once(server, 'listening');
   const { port } = server.address();
-  const addChore = async (body) => {
-    const response = await fetch(`http://127.0.0.1:${port}/chores/${LIST_ID}/items`, {
-      method: 'POST',
+  const send = async (method, path, body) => {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+      method,
       headers: { Authorization: 'Bearer test-session', 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: body === undefined ? undefined : JSON.stringify(body),
     });
     return { status: response.status, body: await response.json() };
   };
-
   try {
-    await run({ addChore, inserted });
+    await run({ send, writes });
   } finally {
     server.close();
     await once(server, 'close');
   }
 }
 
-const inOneHour = () => new Date(Date.now() + 60 * MINUTE);
+const DAY = 24 * 60 * 60 * 1000;
+// A deadline two days from now, as a UTC ISO string (whole minutes).
+const soon = () => new Date(Math.floor((Date.now() + 2 * DAY) / 60000) * 60000).toISOString();
+// The same moment written with a Pacific offset, the way a phone might send it.
+const asPacific = (iso) => new Date(new Date(iso).getTime() - 8 * 60 * 60 * 1000).toISOString().replace('Z', '-08:00');
 
-test('adding a chore with a due time saves it and sends it back', async () => {
-  await withApi(async ({ addChore, inserted }) => {
-    const due = inOneHour();
-    const response = await addChore({ text: 'Take out the trash', dueAt: due.toISOString() });
+test('US-4-T-13 adding a chore with a deadline stores it and returns it in UTC', async () => {
+  await withApi(async ({ send, writes }) => {
+    const due = soon();
+    const response = await send('POST', `/chores/${LIST_ID}/items`, { text: 'Trash', dueAt: asPacific(due) });
 
     assert.equal(response.status, 201);
-    assert.equal(response.body.item.text, 'Take out the trash');
-    assert.equal(response.body.item.dueAt, due.toISOString());
-    assert.equal(response.body.item.createdAt, '2026-11-19T12:00:00.000Z');
-    assert.equal(inserted.length, 1);
-    assert.ok(inserted[0].dueAt instanceof Date);
-    assert.equal(inserted[0].dueAt.toISOString(), due.toISOString());
+    assert.equal(response.body.item.dueAt, due);
+    assert.match(writes[0].sql, /due_at/);
+    assert.equal(writes[0].params[3].toISOString(), due);
   });
 });
 
-test('adding a chore without a due time still works, and dueAt comes back null', async () => {
-  await withApi(async ({ addChore, inserted }) => {
-    const withoutField = await addChore({ text: 'Sweep' });
-    const withNull = await addChore({ text: 'Mop', dueAt: null });
-
-    assert.equal(withoutField.status, 201);
-    assert.equal(withoutField.body.item.dueAt, null);
-    assert.equal(withNull.status, 201);
-    assert.equal(withNull.body.item.dueAt, null);
-    assert.deepEqual(inserted.map((row) => row.dueAt), [null, null]);
+test('US-4-T-13 a deadline in the past is accepted', async () => {
+  await withApi(async ({ send }) => {
+    const past = new Date(Date.now() - 3 * DAY).toISOString();
+    const response = await send('POST', `/chores/${LIST_ID}/items`, { text: 'Late chore', dueAt: past });
+    assert.equal(response.status, 201);
+    assert.equal(response.body.item.dueAt, past);
   });
 });
 
-test('a bad due time is refused with 400 and nothing is saved', async () => {
-  await withApi(async ({ addChore, inserted }) => {
-    const notADate = await addChore({ text: 'Dishes', dueAt: 'tomorrow' });
-    const past = await addChore({ text: 'Dishes', dueAt: new Date(Date.now() - DAY).toISOString() });
+test('US-4-T-13 adding a chore without a deadline, or with null, stores and returns null', async () => {
+  await withApi(async ({ send, writes }) => {
+    const omitted = await send('POST', `/chores/${LIST_ID}/items`, { text: 'Dishes' });
+    const explicit = await send('POST', `/chores/${LIST_ID}/items`, { text: 'Laundry', dueAt: null });
 
-    assert.equal(notADate.status, 400);
-    assert.match(notADate.body.error, /dueAt must be a date and time/);
-    assert.equal(past.status, 400);
-    assert.equal(past.body.error, 'dueAt cannot be in the past.');
-    assert.equal(inserted.length, 0);
+    for (const response of [omitted, explicit]) {
+      assert.equal(response.status, 201);
+      assert.equal(response.body.item.dueAt, null);
+    }
+    assert.equal(writes.length, 2);
+    assert.equal(writes[0].params[3], null);
+    assert.equal(writes[1].params[3], null);
   });
 });
 
-test('the chore text is still checked first', async () => {
-  await withApi(async ({ addChore, inserted }) => {
-    const response = await addChore({ text: '   ', dueAt: inOneHour().toISOString() });
+test('US-4-T-13 bad deadlines are refused with 400 and nothing is stored', async () => {
+  await withApi(async ({ send, writes }) => {
+    const twoYears = new Date(Date.now() + 2 * 366 * DAY).toISOString();
+    for (const dueAt of ['tomorrow-ish', 12345, true, twoYears]) {
+      const response = await send('POST', `/chores/${LIST_ID}/items`, { text: 'Trash', dueAt });
+      assert.equal(response.status, 400, String(dueAt));
+      assert.deepEqual(response.body, { error: DUE_AT_ERROR });
+    }
+    const patched = await send('PATCH', '/chores/items/7', { dueAt: 'nope' });
+    assert.equal(patched.status, 400);
+    assert.deepEqual(patched.body, { error: DUE_AT_ERROR });
+    assert.equal(writes.length, 0);
+  });
+});
+
+test('US-4-T-13 a deadline can be changed or cleared without touching done', async () => {
+  await withApi(async ({ send, writes }) => {
+    const due = soon();
+    const set = await send('PATCH', '/chores/items/7', { dueAt: due });
+    assert.equal(set.status, 200);
+    assert.equal(set.body.item.dueAt, due);
+    assert.deepEqual(writes[0].params.slice(1, 4), [null, ALICE.id, true], 'isDone left alone, dueAt changed');
+    assert.match(writes[0].sql, /due_at = CASE WHEN \$4::boolean THEN \$5::timestamptz ELSE due_at END/);
+
+    const cleared = await send('PATCH', '/chores/items/7', { dueAt: null });
+    assert.equal(cleared.status, 200);
+    assert.equal(cleared.body.item.dueAt, null);
+    assert.deepEqual(writes[1].params.slice(1, 5), [null, ALICE.id, true, null]);
+  });
+});
+
+test('US-4-T-13 checking a chore off keeps its deadline', async () => {
+  await withApi(async ({ send, writes }) => {
+    const response = await send('PATCH', '/chores/items/7', { isDone: true });
+    assert.equal(response.status, 200);
+    assert.equal(response.body.item.isDone, true);
+    assert.deepEqual(writes[0].params.slice(1, 4), [true, ALICE.id, false], 'dueAt left alone');
+    assert.equal(response.body.item.dueAt, STORED_DUE.toISOString());
+  });
+});
+
+test('US-4-T-13 a PATCH with neither isDone nor dueAt is refused', async () => {
+  await withApi(async ({ send, writes }) => {
+    const response = await send('PATCH', '/chores/items/7', {});
     assert.equal(response.status, 400);
-    assert.match(response.body.error, /text must be between 1 and 200 characters/);
-    assert.equal(inserted.length, 0);
+    assert.deepEqual(response.body, { error: 'isDone must be true or false.' });
+    assert.equal(writes.length, 0);
+
+    // Either field on its own is enough.
+    assert.equal((await send('PATCH', '/chores/items/7', { dueAt: null })).status, 200);
+    assert.equal((await send('PATCH', '/chores/items/7', { isDone: false })).status, 200);
+  });
+});
+
+test('US-4-T-13 chore items from GET include dueAt', async () => {
+  await withApi(async ({ send }) => {
+    const response = await send('GET', `/conversations/${INVITE_CODE}/chores`);
+    assert.equal(response.status, 200);
+    const items = response.body.choreLists[0].items;
+    assert.deepEqual(items.map((item) => [item.text, item.dueAt]), [
+      ['Trash', STORED_DUE.toISOString()],
+      ['Dishes', null],
+    ]);
   });
 });

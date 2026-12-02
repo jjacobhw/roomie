@@ -61,6 +61,38 @@ export async function notifyHousehold(
   }
 }
 
+// "$12.50" from 1250 cents.
+function dollars(cents: number): string {
+  return '$' + (cents / 100).toFixed(2);
+}
+
+// A new expense goes to every roommate who owes part of it, with their own share in the message.
+// The payer, people with a $0 share, and anyone not in the household are skipped.
+export async function notifyExpenseAdded(
+  pool: Pool,
+  expenseId: string,
+  payer: { id: string; username: string }
+): Promise<void> {
+  try {
+    const shares = await pool.query<{ userId: string; shareCents: number; title: string; totalCents: number }>(
+      `SELECT es.user_id AS "userId", es.amount_cents AS "shareCents",
+              e.title, e.amount_cents AS "totalCents"
+       FROM expense_splits es
+       JOIN expenses e ON e.id = es.expense_id
+       JOIN household_members hm ON hm.household_id = e.household_id AND hm.user_id = es.user_id
+       WHERE es.expense_id = $1 AND es.user_id <> $2 AND es.amount_cents > 0 AND NOT es.is_paid`,
+      [expenseId, payer.id]
+    );
+    await Promise.all(shares.rows.map((share) => notifyUsers(pool, [share.userId], {
+      title: `New expense: ${share.title}`,
+      body: `${payer.username} paid ${dollars(share.totalCents)}. Your share is ${dollars(share.shareCents)}.`,
+      data: { type: 'expense', expenseId },
+    })));
+  } catch (error) {
+    console.error('Expense notification failed:', error);
+  }
+}
+
 async function sendToTokens(pool: Pool, tokens: string[], message: PushMessage): Promise<void> {
   for (let start = 0; start < tokens.length; start += EXPO_BATCH_SIZE) {
     const batch = tokens.slice(start, start + EXPO_BATCH_SIZE);

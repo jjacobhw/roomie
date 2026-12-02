@@ -91,10 +91,9 @@ export function canManageChoreList(list: ChoreList, username: string): boolean {
   return list.assignee === null || sameName(list.assignee, username);
 }
 
-// ---- Times: when a chore was added, is due, and was done ---------------------------------------
+// ---- Times: when a chore was added or done, and picking an exact due time ---------------------------------------
 
-// What's wrong with a due time, or null if it's fine. Same rules as the server, so the
-// person finds out before sending.
+// What's wrong with a time picked with "Pick a time…", or null if it's fine.
 export function dueAtProblem(dueAt: Date, now: Date): string | null {
   if (Number.isNaN(dueAt.getTime())) return 'Pick a due date and time.';
   if (dueAt.getTime() < now.getTime() - CHORE_DUE_GRACE_MS) return 'That time has already passed. Pick a later one.';
@@ -138,30 +137,15 @@ export function whenLabel(iso: string, now: Date, locale?: string): string {
   return `${day}, ${time}`;
 }
 
-// An open chore whose due time has passed.
-export function isOverdue(item: ChoreItem, now: Date): boolean {
-  return !item.isDone && item.dueAt !== null && new Date(item.dueAt).getTime() < now.getTime();
-}
-
-// The small lines of text under a chore.
-//   due:   "Due tomorrow 9:00 AM" (overdue: true once it's late), or null if there's no due time
-//          or the chore is done
-//   other: "Done by you today 3:10 PM" for a done chore, otherwise "Added today 3:04 PM"
-export function choreTimes(
-  item: ChoreItem,
-  username: string,
-  now: Date,
-  locale?: string,
-): { due: { text: string; overdue: boolean } | null; other: string } {
+// The small line under a chore saying when it happened: "Added today 3:04 PM" while it's open,
+// "Done by you today 3:10 PM" once it's checked off. (The deadline has its own time bar.)
+// `locale` is only for tests; the app uses the phone's language.
+export function choreTimeLabel(item: ChoreItem, username: string, now: Date, locale?: string): string {
   if (item.isDone && item.doneAt) {
     const who = item.doneBy === null ? 'someone' : sameName(item.doneBy, username) ? 'you' : item.doneBy;
-    return { due: null, other: `Done by ${who} ${whenLabel(item.doneAt, now, locale)}` };
+    return `Done by ${who} ${whenLabel(item.doneAt, now, locale)}`;
   }
-  const added = `Added ${whenLabel(item.createdAt, now, locale)}`;
-  if (item.isDone || item.dueAt === null) return { due: null, other: added };
-  const overdue = isOverdue(item, now);
-  const dueLabel = whenLabel(item.dueAt, now, locale);
-  return { due: { text: overdue ? `Overdue: was due ${dueLabel}` : `Due ${dueLabel}`, overdue }, other: added };
+  return `Added ${whenLabel(item.createdAt, now, locale)}`;
 }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');

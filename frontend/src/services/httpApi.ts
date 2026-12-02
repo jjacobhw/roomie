@@ -18,7 +18,6 @@ import type {
   Session,
   UploadedAttachment,
 } from '../types/messaging.ts';
-import { dueAtProblem } from '../utils/chores.ts';
 
 const REQUEST_TIMEOUT_MS = 8000;
 const UPLOAD_TIMEOUT_MS = 60000; // the file itself can be several MB
@@ -354,8 +353,7 @@ export function parseChoreItem(raw: unknown): ChoreItem {
     doneBy: isDone && typeof i.doneBy === 'string' ? i.doneBy : null,
     doneAt: isDone && typeof i.doneAt === 'string' ? i.doneAt : null,
     createdAt: typeof i.createdAt === 'string' ? i.createdAt : new Date(0).toISOString(),
-    // A server from before due times doesn't send it: that just means no due time.
-    dueAt: typeof i.dueAt === 'string' && !Number.isNaN(Date.parse(i.dueAt)) ? i.dueAt : null,
+    dueAt: typeof i.dueAt === 'string' ? i.dueAt : null,
   };
 }
 
@@ -389,23 +387,20 @@ export async function deleteChoreList(token: string, listId: string): Promise<vo
   await request('DELETE', `/chores/${enc(listId)}`, { token });
 }
 
-// dueAt: when the chore should be done by, or null/left out for no due time.
+// dueAt: ISO deadline, or null for none.
 export async function createChoreItem(
   token: string,
   listId: string,
   text: string,
-  dueAt: Date | null = null,
+  dueAt: string | null = null,
 ): Promise<ChoreItem> {
   const body = text.trim();
   if (body.length < 1 || body.length > CHORE_ITEM_MAX_LENGTH) {
     throw new MessagingError('INVALID_INPUT', `text must be between 1 and ${CHORE_ITEM_MAX_LENGTH} characters.`);
   }
-  const problem = dueAt === null ? null : dueAtProblem(dueAt, new Date());
-  if (problem) throw new MessagingError('INVALID_INPUT', problem);
   const data = await request('POST', `/chores/${enc(listId)}/items`, {
     token,
-    // Only send dueAt when there is one, so servers from before due times still accept it.
-    body: dueAt === null ? { text: body } : { text: body, dueAt: dueAt.toISOString() },
+    body: dueAt ? { text: body, dueAt } : { text: body },
   });
   return parseChoreItem(data?.item);
 }
@@ -485,5 +480,20 @@ export async function deleteExpense(token: string, inviteCode: string, expenseId
   await request('DELETE', `/conversations/${enc(inviteCode)}/expenses/${enc(expenseId)}`, {
     token,
     context: 'deleteExpense',
+  });
+}
+
+// Mark one person's share of an expense as paid back (or not). Allowed for that roommate and for
+// the person who paid the bill.
+export async function setExpenseSharePaid(
+  token: string,
+  inviteCode: string,
+  expenseId: string,
+  userId: string,
+  isPaid: boolean,
+): Promise<void> {
+  await request('PATCH', `/conversations/${enc(inviteCode)}/expenses/${enc(expenseId)}/splits/${enc(userId)}`, {
+    token,
+    body: { isPaid },
   });
 }

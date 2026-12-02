@@ -6,8 +6,8 @@ export type ChoreItem = {
   isDone: boolean;
   doneBy: string | null; // username of whoever checked it off
   doneAt: string | null; // ISO string
-  createdAt: string; // ISO string: when the chore was added
-  dueAt: string | null; // ISO string: when it should be done by, or null for no due time
+  createdAt: string; // ISO string
+  dueAt: string | null; // ISO string, or null for no deadline
 };
 
 export type ChoreList = {
@@ -23,8 +23,8 @@ export const CHORE_ITEM_MAX_LENGTH = 200; // matches the backend and database li
 
 export const CHORE_TITLE_MAX_LENGTH = 80; // matches the backend and database limit
 
-// Same due-time rules as the backend (backend/chores.ts): not in the past (with a few minutes'
-// allowance for clocks that are a little off) and at most about a year ahead.
+// Limits for the "Pick a time…" date picker: not in the past (with a few minutes' allowance for a
+// slow tap) and at most about a year ahead, which is also the most the server accepts.
 export const CHORE_DUE_GRACE_MS = 5 * 60 * 1000;
 export const CHORE_DUE_MAX_AHEAD_MS = 366 * 24 * 60 * 60 * 1000;
 

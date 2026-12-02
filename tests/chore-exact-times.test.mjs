@@ -1,5 +1,6 @@
-// Chore due dates in the app: the time labels under each chore, the due-time checks, and the
-// real and fake API layers sending and reading dueAt. Runs the real frontend code; no server needed.
+// Exact chore times in the app: the "Added today 3:04 PM" / "Done by you …" line under each chore,
+// and the "Pick a time…" date picker's start time, limits, and web date box. (The quick deadline
+// choices and the time bar are covered by chore-deadlines.test.mjs.) Runs the real frontend code.
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import test from 'node:test';
@@ -25,16 +26,13 @@ register(
 );
 
 const {
-  choreTimes,
+  choreTimeLabel,
   defaultDueDate,
   dueAtProblem,
   fromDateTimeLocalValue,
-  isOverdue,
   toDateTimeLocalValue,
   whenLabel,
 } = await import('../frontend/src/utils/chores.ts');
-const mock = await import('../frontend/src/services/mockApi.ts');
-const http = await import('../frontend/src/services/httpApi.ts');
 
 const EN = 'en-US';
 // Thursday Nov 19, 2026, 3:04 PM in California.
@@ -92,47 +90,28 @@ test('whenLabel counts calendar days correctly across a daylight saving change',
   assert.equal(whenLabel(new Date('2027-03-14T23:30:00-07:00').toISOString(), springDay, EN), 'today 11:30 PM');
 });
 
-// ---- choreTimes and isOverdue -----------------------------------------------------------------
+// ---- choreTimeLabel ---------------------------------------------------------------------------
 
-test('a chore with no due time only shows when it was added', () => {
-  assert.deepEqual(choreTimes(item(), 'sam', NOW, EN), { due: null, other: 'Added today 3:04 PM' });
+test('an open chore shows when it was added', () => {
+  assert.equal(choreTimeLabel(item(), 'sam', NOW, EN), 'Added today 3:04 PM');
+  assert.equal(choreTimeLabel(item({ createdAt: local('2026-11-17T10:00:00') }), 'sam', NOW, EN), 'Added Nov 17, 10:00 AM');
 });
 
-test('a chore with a due time shows it, plus when it was added', () => {
-  const times = choreTimes(item({ dueAt: local('2026-11-20T09:00:00') }), 'sam', NOW, EN);
-  assert.deepEqual(times, {
-    due: { text: 'Due tomorrow 9:00 AM', overdue: false },
-    other: 'Added today 3:04 PM',
-  });
+test('an open chore with a deadline still shows when it was added (the bar shows the deadline)', () => {
+  assert.equal(choreTimeLabel(item({ dueAt: local('2026-11-20T09:00:00') }), 'sam', NOW, EN), 'Added today 3:04 PM');
 });
 
-test('once the due time passes, an open chore is overdue', () => {
-  const late = item({ createdAt: local('2026-11-17T10:00:00'), dueAt: local('2026-11-18T18:00:00') });
-  assert.equal(isOverdue(late, NOW), true);
-  assert.deepEqual(choreTimes(late, 'sam', NOW, EN), {
-    due: { text: 'Overdue: was due yesterday 6:00 PM', overdue: true },
-    other: 'Added Nov 17, 10:00 AM',
-  });
-  // One minute before it's due: not yet.
-  const dueSoon = item({ dueAt: new Date(NOW.getTime() + MINUTE).toISOString() });
-  assert.equal(isOverdue(dueSoon, NOW), false);
-});
-
-test('a done chore is never overdue and shows who did it and when, not the due time', () => {
-  const done = item({
-    isDone: true,
-    doneBy: 'Sam',
-    doneAt: local('2026-11-19T14:10:00'),
-    dueAt: local('2026-11-18T18:00:00'), // was late, but it's done now
-  });
-  assert.equal(isOverdue(done, NOW), false);
-  assert.deepEqual(choreTimes(done, 'sam', NOW, EN), { due: null, other: 'Done by you today 2:10 PM' });
-  assert.deepEqual(choreTimes(done, 'alex', NOW, EN), { due: null, other: 'Done by Sam today 2:10 PM' });
+test('a done chore shows who did it and when', () => {
+  const done = item({ isDone: true, doneBy: 'Sam', doneAt: local('2026-11-19T14:10:00') });
+  assert.equal(choreTimeLabel(done, 'sam', NOW, EN), 'Done by you today 2:10 PM');
+  assert.equal(choreTimeLabel(done, 'alex', NOW, EN), 'Done by Sam today 2:10 PM');
+  assert.equal(choreTimeLabel({ ...done, doneBy: null }, 'alex', NOW, EN), 'Done by someone today 2:10 PM');
+  assert.equal(choreTimeLabel({ ...done, doneAt: local('2026-11-18T21:00:00') }, 'alex', NOW, EN), 'Done by Sam yesterday 9:00 PM');
 });
 
 // ---- dueAtProblem and defaultDueDate ----------------------------------------------------------
 
-test('dueAtProblem matches the server: a few minutes of grace, at most a year ahead', () => {
+test('the picker refuses past times (a few minutes of grace) and times more than a year ahead', () => {
   const at = (offset) => new Date(NOW.getTime() + offset);
   assert.equal(dueAtProblem(at(DAY), NOW), null);
   assert.equal(dueAtProblem(at(-5 * MINUTE), NOW), null);
@@ -163,70 +142,4 @@ test('the web date box ignores empty, half-typed and impossible dates', () => {
   assert.equal(fromDateTimeLocalValue(''), null);
   assert.equal(fromDateTimeLocalValue('2026-11-21'), null);
   assert.equal(fromDateTimeLocalValue('2027-02-30T10:00'), null);
-});
-
-// ---- the API layers ---------------------------------------------------------------------------
-
-test('fake-data mode: a chore can be added with or without a due time', async () => {
-  const run = Date.now().toString(36);
-  const { token } = await mock.signUp(`due-${run}`, 'password123');
-  const code = await mock.createConversation(token);
-  const list = await mock.createChoreList(token, code, {});
-
-  const due = new Date(Date.now() + DAY);
-  const withDue = await mock.createChoreItem(token, list.id, 'Trash', due);
-  const without = await mock.createChoreItem(token, list.id, 'Sweep');
-  assert.equal(withDue.dueAt, due.toISOString());
-  assert.equal(without.dueAt, null);
-  assert.ok(!Number.isNaN(Date.parse(withDue.createdAt)));
-
-  const [saved] = await mock.getChoreLists(token, code);
-  assert.deepEqual(saved.items.map((i) => i.dueAt), [due.toISOString(), null]);
-});
-
-test('fake-data mode: a due time in the past is refused like the server does', async () => {
-  const run = Date.now().toString(36);
-  const { token } = await mock.signUp(`past-${run}`, 'password123');
-  const code = await mock.createConversation(token);
-  const list = await mock.createChoreList(token, code, {});
-
-  await assert.rejects(
-    mock.createChoreItem(token, list.id, 'Trash', new Date(Date.now() - DAY)),
-    { code: 'INVALID_INPUT', message: 'That time has already passed. Pick a later one.' },
-  );
-  const [saved] = await mock.getChoreLists(token, code);
-  assert.equal(saved.items.length, 0);
-});
-
-test('real server: dueAt is sent only when there is one', async () => {
-  const realFetch = globalThis.fetch;
-  const sent = [];
-  globalThis.fetch = async (_url, init) => {
-    const body = JSON.parse(init.body);
-    sent.push(body);
-    return Response.json({
-      item: { id: '7', text: body.text, isDone: false, createdAt: '2026-11-19T23:04:00.000Z', dueAt: body.dueAt ?? null },
-    }, { status: 201 });
-  };
-  try {
-    const due = new Date(Date.now() + DAY);
-    const withDue = await http.createChoreItem('token', 'list-1', '  Trash  ', due);
-    const without = await http.createChoreItem('token', 'list-1', 'Sweep');
-    assert.deepEqual(sent, [{ text: 'Trash', dueAt: due.toISOString() }, { text: 'Sweep' }]);
-    assert.equal(withDue.dueAt, due.toISOString());
-    assert.equal(without.dueAt, null);
-
-    // A past time never reaches the server.
-    await assert.rejects(http.createChoreItem('token', 'list-1', 'Late', new Date(Date.now() - DAY)), { code: 'INVALID_INPUT' });
-    assert.equal(sent.length, 2);
-  } finally {
-    globalThis.fetch = realFetch;
-  }
-});
-
-test('real server: chores from a server without due times read as having none', () => {
-  const old = http.parseChoreItem({ id: '1', text: 'Sweep', isDone: false, createdAt: '2026-11-19T23:04:00.000Z' });
-  assert.equal(old.dueAt, null);
-  assert.equal(http.parseChoreItem({ id: '2', text: 'x', dueAt: 'garbage' }).dueAt, null);
-  assert.equal(http.parseChoreItem({ id: '3', text: 'x', dueAt: '2026-11-21T02:00:00.000Z' }).dueAt, '2026-11-21T02:00:00.000Z');
 });
