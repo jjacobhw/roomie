@@ -7,6 +7,7 @@ export type ChoreItem = {
   doneBy: string | null; // username of whoever checked it off
   doneAt: string | null; // ISO string
   createdAt: string; // ISO string
+  dueAt: string | null; // ISO string, or null for no deadline
 };
 
 export type ChoreList = {

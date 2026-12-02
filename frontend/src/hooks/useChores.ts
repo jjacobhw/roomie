@@ -107,9 +107,9 @@ export function useChores(
   );
 
   const addItem = useCallback(
-    (listId: string, text: string) =>
+    (listId: string, text: string, dueAt: string | null = null) =>
       change(async () => {
-        const item = await createChoreItem(token, listId, text);
+        const item = await createChoreItem(token, listId, text, dueAt);
         setLists((current) => appendChoreItem(current, listId, item));
       }),
     [change, token],

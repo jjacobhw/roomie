@@ -30,6 +30,8 @@ export interface ChoreItem {
   doneBy: string | null;
   doneAt: string | null;
   createdAt: string;
+  // When the chore should be done by (ISO string), or null for no deadline.
+  dueAt: string | null;
 }
 
 export interface ChoreList {
@@ -47,7 +49,8 @@ const ITEM_COLUMNS = `
   ci.is_done AS "isDone",
   done_user.display_name AS "doneBy",
   ci.done_at AS "doneAt",
-  ci.created_at AS "createdAt"`;
+  ci.created_at AS "createdAt",
+  ci.due_at AS "dueAt"`;
 
   /**
    * Converts a database row to a chore item.
@@ -62,8 +65,29 @@ function toItem(row: Record<string, unknown>): ChoreItem {
     doneBy: (row.doneBy as string | null) ?? null,
     doneAt: row.doneAt ? (row.doneAt as Date).toISOString() : null,
     createdAt: (row.createdAt as Date).toISOString(),
+    dueAt: row.dueAt ? (row.dueAt as Date).toISOString() : null,
   };
 }
+
+// Deadlines further out than this are almost certainly a mistake.
+const MAX_DUE_DAYS = 366;
+
+/**
+ * Reads an optional deadline from a request body.
+ * @returns undefined when the body has no dueAt, null to clear it, a Date to set it,
+ *          or 'invalid' when the value can't be used.
+ */
+function parseDueAt(body: Record<string, unknown>): Date | null | undefined | 'invalid' {
+  if (!('dueAt' in body) || body.dueAt === undefined) return undefined;
+  if (body.dueAt === null) return null;
+  if (typeof body.dueAt !== 'string') return 'invalid';
+  const due = new Date(body.dueAt);
+  if (Number.isNaN(due.getTime())) return 'invalid';
+  if (due.getTime() > Date.now() + MAX_DUE_DAYS * 24 * 60 * 60 * 1000) return 'invalid';
+  return due;
+}
+
+const DUE_AT_ERROR = `dueAt must be a date and time (ISO string) within ${MAX_DUE_DAYS} days, or null.`;
 
 /**
  * Sends an access error response based on the access level.
@@ -334,13 +358,19 @@ export function registerChoreRoutes(app: Express, pool: Pool): void {
       response.status(400).json({ error: `text must be between 1 and ${MAX_ITEM_LENGTH} characters.` });
       return;
     }
+    const dueAt = isRecord(body) ? parseDueAt(body) : undefined;
+    if (dueAt === 'invalid') {
+      response.status(400).json({ error: DUE_AT_ERROR });
+      return;
+    }
 
     const result = await pool.query(
-      `INSERT INTO chore_items (list_id, body, created_by)
-       VALUES ($1, $2, $3)
+      `INSERT INTO chore_items (list_id, body, created_by, due_at)
+       VALUES ($1, $2, $3, $4)
        RETURNING id::text AS id, body AS text, is_done AS "isDone",
-                 NULL::text AS "doneBy", done_at AS "doneAt", created_at AS "createdAt"`,
-      [listId, text, request.authUser.id]
+                 NULL::text AS "doneBy", done_at AS "doneAt", created_at AS "createdAt",
+                 due_at AS "dueAt"`,
+      [listId, text, request.authUser.id, dueAt ?? null]
     );
     response.status(201).json({ item: toItem(result.rows[0]) });
     void notifyChoreAdded(pool, listId, text, request.authUser);
@@ -349,7 +379,17 @@ export function registerChoreRoutes(app: Express, pool: Pool): void {
   app.patch('/chores/items/:itemId', authenticated(pool, async (request, response) => {
     const itemId = routeParam(request, 'itemId');
     const body: unknown = request.body;
-    if (!isRecord(body) || typeof body.isDone !== 'boolean') {
+    if (!isRecord(body)) {
+      response.status(400).json({ error: 'Request body must be a JSON object.' });
+      return;
+    }
+    const changesDone = typeof body.isDone === 'boolean';
+    const dueAt = parseDueAt(body);
+    if (dueAt === 'invalid') {
+      response.status(400).json({ error: DUE_AT_ERROR });
+      return;
+    }
+    if ((body.isDone !== undefined && !changesDone) || (!changesDone && dueAt === undefined)) {
       response.status(400).json({ error: 'isDone must be true or false.' });
       return;
     }
@@ -364,16 +404,17 @@ export function registerChoreRoutes(app: Express, pool: Pool): void {
     const result = await pool.query(
       `WITH updated AS (
          UPDATE chore_items
-         SET is_done = $2,
-             done_by = CASE WHEN $2 THEN $3::uuid END,
-             done_at = CASE WHEN $2 THEN now() END
+         SET is_done = COALESCE($2::boolean, is_done),
+             done_by = CASE WHEN $2::boolean IS NULL THEN done_by WHEN $2::boolean THEN $3::uuid END,
+             done_at = CASE WHEN $2::boolean IS NULL THEN done_at WHEN $2::boolean THEN now() END,
+             due_at = CASE WHEN $4::boolean THEN $5::timestamptz ELSE due_at END
          WHERE id = $1
          RETURNING *
        )
        SELECT ${ITEM_COLUMNS.replaceAll('ci.', 'updated.')}
        FROM updated
        LEFT JOIN users done_user ON done_user.id = updated.done_by`,
-      [itemId, body.isDone, request.authUser.id]
+      [itemId, changesDone ? body.isDone : null, request.authUser.id, dueAt !== undefined, dueAt ?? null]
     );
     response.json({ item: toItem(result.rows[0]) });
   }));
