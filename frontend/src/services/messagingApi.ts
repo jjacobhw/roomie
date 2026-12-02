@@ -10,6 +10,7 @@ const api: typeof mock = USING_MOCK ? mock : http;
 
 export const signUp = api.signUp;
 export const signIn = api.signIn;
+export const signInWithGoogle = api.signInWithGoogle;
 export const signOut = api.signOut;
 export const getMyConversation = api.getMyConversation;
 export const createConversation = api.createConversation;
