@@ -28,6 +28,9 @@ shared/     API contracts agreed between frontend and backend
 docs/       architecture and sprint notes
 ```
 
+Contributors should follow the
+[backend style guide](docs/backend-style-guide.md).
+
 ## Setup
 1. Local database (macOS, needs Homebrew from https://brew.sh). Run once; safe to re-run:
    ```

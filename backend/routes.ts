@@ -54,19 +54,40 @@ declare global {
   }
 }
 
+/**
+ * Checks whether an unknown value is a non-array object record.
+ * @param value The value to inspect
+ * @returns True when the value is a non-array object
+ */
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * Reads a named route parameter from an Express request.
+ * @param request The Express request containing route parameters
+ * @param name The name of the route parameter to read
+ * @returns The parameter value, or an empty string when it is absent
+ */
 export function routeParam(request: Request, name: string): string {
   const value = request.params[name];
   return Array.isArray(value) ? value[0] ?? '' : value ?? '';
 }
 
+/**
+ * Determines whether a database error represents a unique constraint violation.
+ * @param error The error returned by the database
+ * @returns True when the error is a PostgreSQL unique violation
+ */
 function isUniqueViolation(error: unknown): boolean {
   return isRecord(error) && error.code === '23505';
 }
 
+/**
+ * Creates a salted password hash using the Scrypt algorithm.
+ * @param password The plain-text password to hash
+ * @returns A promise that resolves to the encoded Scrypt password hash
+ */
 function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
   return new Promise((resolve, reject) => {
@@ -80,6 +101,12 @@ function hashPassword(password: string): Promise<string> {
   });
 }
 
+/**
+ * Verifies a plain-text password against an encoded Scrypt password hash.
+ * @param password The plain-text password to verify
+ * @param storedHash The stored encoded password hash
+ * @returns A promise that resolves to true when the password matches
+ */
 function verifyPassword(password: string, storedHash: string): Promise<boolean> {
   const [algorithm, saltHex, keyHex] = storedHash.split('$');
   if (algorithm !== 'scrypt' || !saltHex || !keyHex) {
@@ -103,10 +130,20 @@ function verifyPassword(password: string, storedHash: string): Promise<boolean> 
   });
 }
 
+/**
+ * Hashes a session token for secure database lookup.
+ * @param token The session token to hash
+ * @returns The SHA-256 hexadecimal hash of the token
+ */
 export function tokenHash(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
+/**
+ * Converts an asynchronous route handler into an Express request handler.
+ * @param handler The asynchronous route handler to wrap
+ * @returns An Express request handler that forwards rejected promises to Express
+ */
 function asyncRoute(
   handler: (request: Request, response: Response, next: NextFunction) => Promise<void>
 ): RequestHandler {
@@ -115,6 +152,12 @@ function asyncRoute(
   };
 }
 
+/**
+ * Wraps a route handler with bearer-token authentication.
+ * @param pool The PostgreSQL connection pool used to validate the session
+ * @param handler The authenticated route handler to execute
+ * @returns An Express request handler that authenticates before invoking the handler
+ */
 export function authenticated(
   pool: Pool,
   handler: (request: AuthenticatedRequest, response: Response) => Promise<void>
@@ -145,6 +188,12 @@ export function authenticated(
   });
 }
 
+/**
+ * Creates a new authenticated session for a user.
+ * @param pool The PostgreSQL connection pool
+ * @param userId The ID of the user receiving the session
+ * @returns A promise that resolves to the newly created session token
+ */
 async function createSession(pool: Pool, userId: string): Promise<string> {
   const token = randomBytes(32).toString('base64url');
   await pool.query(
@@ -155,6 +204,12 @@ async function createSession(pool: Pool, userId: string): Promise<string> {
   return token;
 }
 
+/**
+ * Lists the users who belong to a household identified by its invite code.
+ * @param pool The PostgreSQL connection pool
+ * @param inviteCode The household invite code
+ * @returns A promise that resolves to household existence and member data
+ */
 async function listUsersInConversation(
   pool: Pool,
   inviteCode: string
@@ -178,6 +233,13 @@ async function listUsersInConversation(
   };
 }
 
+/**
+ * Gets a user's access level for a household identified by invite code.
+ * @param pool The PostgreSQL connection pool
+ * @param inviteCode The household invite code
+ * @param userId The ID of the user whose access is being checked
+ * @returns A promise that resolves to member, not-member, or not-found access
+ */
 export async function getConversationAccess(
   pool: Pool,
   inviteCode: string,
@@ -204,6 +266,13 @@ export async function getConversationAccess(
   return access.isMember ? 'member' : 'not_member';
 }
 
+/**
+ * Removes a user from a household, transferring ownership if necessary.
+ * @param pool The PostgreSQL connection pool
+ * @param inviteCode The household invite code
+ * @param user The authenticated user leaving the household
+ * @returns A promise that resolves to the result of the leave operation
+ */
 async function leaveConversation(
   pool: Pool,
   inviteCode: string,
@@ -274,6 +343,12 @@ async function leaveConversation(
   }
 }
 
+/**
+ * Deletes a user account and assigns or removes owned household data as needed.
+ * @param pool The PostgreSQL connection pool
+ * @param user The authenticated user account to delete
+ * @returns A promise that resolves after the account and related data are processed
+ */
 async function deleteUserAccount(pool: Pool, user: AuthUser): Promise<void> {
   const client = await pool.connect();
   try {
@@ -318,6 +393,12 @@ async function deleteUserAccount(pool: Pool, user: AuthUser): Promise<void> {
   }
 }
 
+/**
+ * Registers the application's authentication, household, message, and expense routes.
+ * @param app The Express application on which to register routes
+ * @param pool The PostgreSQL connection pool used by route handlers
+ * @returns Nothing
+ */
 export function registerRoutes(app: Express, pool: Pool): void {
   app.get('/health', (_request, response) => {
     response.json({ status: 'ok' });
@@ -449,6 +530,12 @@ export function registerRoutes(app: Express, pool: Pool): void {
     response.status(204).end();
   }));
 
+  /**
+   * PATCH /users/me route handler that validates and updates the signed-in user's username.
+   * @param request The authenticated request containing the new username
+   * @param response The Express response used to return the updated user or an error
+   * @returns A promise that resolves after the handler sends its response
+   */
   const changeUsername: RequestHandler = authenticated(pool, async (request, response) => {
     const body: unknown = request.body;
     if (!isRecord(body) || typeof body.username !== 'string') {
@@ -485,6 +572,12 @@ export function registerRoutes(app: Express, pool: Pool): void {
   });
   app.patch('/users/me', changeUsername);
 
+  /**
+   * GET /conversations route handler that lists households for the signed-in user.
+   * @param _request The authenticated request
+   * @param response The Express response used to return the user's conversations
+   * @returns A promise that resolves after the handler sends its response
+   */
   const listConversations: RequestHandler = authenticated(pool, async (_request, response) => {
     response.json({
       conversations: await getConversations(pool, _request.authUser.id),
@@ -518,6 +611,12 @@ export function registerRoutes(app: Express, pool: Pool): void {
     response.json({ users: result.rows });
   }));
 
+  /**
+   * GET /conversations/:inviteCode/users route handler that lists household members.
+   * @param request The authenticated request containing the household invite code
+   * @param response The Express response used to return the member list or an error
+   * @returns A promise that resolves after the handler sends its response
+   */
   const getConversationUsers: RequestHandler = authenticated(pool, async (request, response) => {
     const inviteCode = routeParam(request, 'inviteCode');
     const access = await getConversationAccess(pool, inviteCode, request.authUser.id);
@@ -807,6 +906,12 @@ export function registerRoutes(app: Express, pool: Pool): void {
     }
   }));
 
+  /**
+   * POST /conversations/:inviteCode/members route handler that joins the signed-in user to a household.
+   * @param request The authenticated request containing the household invite code
+   * @param response The Express response used to confirm membership or report an error
+   * @returns A promise that resolves after the handler sends its response
+   */
   const joinConversation: RequestHandler = authenticated(pool, async (request, response) => {
     const body: unknown = request.body;
     const routeUsername = routeParam(request, 'username');
@@ -846,6 +951,12 @@ export function registerRoutes(app: Express, pool: Pool): void {
   });
   app.post('/conversations/:inviteCode/members', joinConversation);
 
+  /**
+   * DELETE /conversations/:inviteCode route handler that lets only the owner delete a household.
+   * @param request The authenticated request containing the household invite code
+   * @param response The Express response used to confirm deletion or report an error
+   * @returns A promise that resolves after the handler sends its response
+   */
   const deleteConversation: RequestHandler = authenticated(pool, async (request, response) => {
     const result = await pool.query(
       `DELETE FROM households
@@ -904,6 +1015,12 @@ export function registerRoutes(app: Express, pool: Pool): void {
     });
   }));
 
+  /**
+   * DELETE /conversations/:inviteCode/members route handler that removes the signed-in user from a household.
+   * @param request The authenticated request containing the household invite code
+   * @param response The Express response used to confirm removal or report an error
+   * @returns A promise that resolves after the handler sends its response
+   */
   const removeConversationMember: RequestHandler = authenticated(pool, async (request, response) => {
     const result = await leaveConversation(pool, routeParam(request, 'inviteCode'), request.authUser);
     if (result === 'not_found') {
