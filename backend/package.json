@@ -11,6 +11,7 @@
     "cors": "^2.8.6",
     "dotenv": "^16.4.7",
     "express": "^5.3.0",
+    "jose": "^6.2.19",
     "pg": "^8.16.3"
   },
   "devDependencies": {

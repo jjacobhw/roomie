@@ -15,7 +15,9 @@ import {
 import { StatusBar } from "expo-status-bar";
 import { colors } from "../constants/colors";
 import { USING_MOCK } from "../config";
-import { signIn, signUp } from "../services/messagingApi";
+import { signIn, signInWithGoogle, signUp } from "../services/messagingApi";
+import { FIREBASE_CONFIGURED } from "../services/firebase";
+import { useGoogleSignIn } from "../services/googleAuth";
 import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
@@ -39,6 +41,26 @@ export function AuthScreen({ onAuthenticated }: Props) {
   const passwordRef = useRef<TextInputInstance>(null);
 
   const isSignUp = mode === "signup";
+  const google = useGoogleSignIn();
+  // In fake-data mode there's no Firebase, so the button signs in a fake Google user.
+  const googleEnabled = USING_MOCK || (FIREBASE_CONFIGURED && google.available);
+
+  async function submitGoogle() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const idToken = USING_MOCK ? "mock" : await google.start();
+      if (idToken === null) {
+        setBusy(false); // closed the Google window
+        return;
+      }
+      onAuthenticated(await signInWithGoogle(idToken));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Google sign-in failed");
+      setBusy(false);
+    }
+  }
 
   async function submit() {
     if (busy) return;
@@ -140,6 +162,24 @@ export function AuthScreen({ onAuthenticated }: Props) {
             </Text>
           </Pressable>
 
+          {(googleEnabled || FIREBASE_CONFIGURED) && (
+            <>
+              <View style={styles.divider}>
+                <View style={styles.dividerLine} />
+                <Text style={styles.dividerText}>or</Text>
+                <View style={styles.dividerLine} />
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy || !googleEnabled}
+                onPress={submitGoogle}
+                style={[styles.googleButton, (busy || !googleEnabled) && styles.googleButtonDisabled]}
+              >
+                <Text style={styles.googleButtonText}>Continue with Google</Text>
+              </Pressable>
+            </>
+          )}
+
           <View style={styles.statusArea}>
             {busy && <ActivityIndicator color={colors.primary} />}
             {error && <Text style={styles.error}>{error}</Text>}
@@ -230,6 +270,39 @@ const styles = StyleSheet.create({
   },
   primaryButtonText: {
     color: colors.onPrimary,
+    fontSize: 16,
+    fontWeight: "700",
+  },
+  divider: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginTop: 20,
+    marginBottom: 20,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: colors.border,
+  },
+  dividerText: {
+    color: colors.textFaint,
+    fontSize: 12,
+    marginHorizontal: 12,
+  },
+  googleButton: {
+    height: 52,
+    borderRadius: 26,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  googleButtonDisabled: {
+    opacity: 0.5,
+  },
+  googleButtonText: {
+    color: colors.text,
     fontSize: 16,
     fontWeight: "700",
   },

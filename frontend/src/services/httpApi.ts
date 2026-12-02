@@ -185,6 +185,11 @@ export async function signIn(username: string, password: string): Promise<Sessio
   return parseSession(await request('POST', '/sessions', { body: { username, password }, context: 'signin' }));
 }
 
+// idToken is the Firebase ID token from Google sign in; the backend verifies it and returns a normal session.
+export async function signInWithGoogle(idToken: string): Promise<Session> {
+  return parseSession(await request('POST', '/sessions/google', { body: { idToken }, context: 'other' }));
+}
+
 export async function signOut(token: string): Promise<void> {
   await request('DELETE', '/sessions', { token });
 }

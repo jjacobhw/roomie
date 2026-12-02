@@ -182,6 +182,17 @@ export async function signIn(username: string, password: string): Promise<Sessio
   return startSession(account);
 }
 
+export async function signInWithGoogle(_idToken: string): Promise<Session> {
+  await delay();
+  const name = 'Google User';
+  let account = accounts.get(name.toLowerCase());
+  if (!account) {
+    account = { id: randomId(), username: name, password: randomId() };
+    accounts.set(name.toLowerCase(), account);
+  }
+  return startSession(account);
+}
+
 export async function signOut(token: string): Promise<void> {
   await delay();
   accountFor(token);
