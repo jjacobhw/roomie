@@ -13,6 +13,7 @@ export function initial(username: string): string {
   return (username.trim()[0] ?? '?').toUpperCase();
 }
 
+// True when two usernames are the same person, ignoring extra spaces and capital letters.
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 // US-4-T-15: whether the signed-in user may remove `member` from the household, which decides

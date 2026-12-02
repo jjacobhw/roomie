@@ -57,6 +57,9 @@ function confirmLeave(): Promise<boolean> {
   });
 }
 
+// The household screen (the "Members" button in the chat header): the household's name and invite
+// code, the member list, and the buttons to rename (owner only), remove members (owner only),
+// leave, and log out.
 export function HouseholdInfoScreen({
   username,
   token,
@@ -98,6 +101,7 @@ export function HouseholdInfoScreen({
     [onSessionExpired],
   );
 
+  // Loads the member list and the household's current name. Also used by the "Try again" button.
   const load = useCallback(async () => {
     setLoadError(null);
     try {
@@ -116,6 +120,7 @@ export function HouseholdInfoScreen({
     };
   }, [load]);
 
+  // "Copy code": puts the invite code on the clipboard and shows "Copied" for 2 seconds.
   async function handleCopy() {
     await Clipboard.setStringAsync(inviteCode);
     setCopied(true);
@@ -123,6 +128,7 @@ export function HouseholdInfoScreen({
     copiedTimer.current = setTimeout(() => setCopied(false), 2000);
   }
 
+  // "Share": opens the phone's share sheet with a ready-made invite message.
   async function handleShare() {
     const message = `Join ${name || 'our household'} on Roomie with invite code ${inviteCode}`;
     try {
@@ -133,12 +139,14 @@ export function HouseholdInfoScreen({
     }
   }
 
+  // "Rename" (owner only): turns the household name into a text box, filled with the current name.
   function startEditing() {
     setDraft(name);
     setRenameError(null);
     setEditing(true);
   }
 
+  // Saves the new household name. Empty names are refused here; an unchanged name just closes the box.
   async function handleSave() {
     const trimmed = draft.trim();
     if (!trimmed) {
@@ -183,6 +191,8 @@ export function HouseholdInfoScreen({
     setRemovingId(null);
   }
 
+  // "Leave household": asks first, then leaves. If the household is already gone (or you were
+  // removed), that counts as leaving too.
   async function handleLeave() {
     if (!(await confirmLeave())) return;
     setLeaving(true);

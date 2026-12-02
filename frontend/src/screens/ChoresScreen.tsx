@@ -122,18 +122,21 @@ export function ChoresScreen({
   // If the chosen roommate has since left, fall back to Me.
   const selectedChoice = choices.find((choice) => choice.key === choiceKey) ?? choices[0];
 
+  // Tapping a chore's checkbox: checks it off or un-checks it. Shows an error if the server refuses.
   async function handleToggle(itemId: string, isDone: boolean) {
     setActionError(null);
     const result = await toggle(itemId, isDone);
     if (!result.ok) setActionError(result.error);
   }
 
+  // The ✕ next to a chore: deletes that one chore (no "are you sure?", it's a single small item).
   async function handleDeleteItem(itemId: string) {
     setActionError(null);
     const result = await removeItem(itemId);
     if (!result.ok) setActionError(result.error);
   }
 
+  // "Delete list": asks first, saying how many chores go with it, then deletes the whole list.
   async function handleDeleteList(list: ChoreList) {
     const count = list.items.length;
     const detail = count === 0 ? 'It has no chores.' : `Its ${count === 1 ? '1 chore' : `${count} chores`} will be deleted too.`;
@@ -143,6 +146,8 @@ export function ChoresScreen({
     if (!result.ok) setActionError(result.error);
   }
 
+  // The "Pick a time…" picker closed with a time. If it's in the past, say so; otherwise remember it
+  // for that list and select the custom chip, so the next chore added there gets this due time.
   function handlePickDue(picked: Date) {
     const listId = pickingFor;
     setPickingFor(null);
@@ -157,6 +162,8 @@ export function ChoresScreen({
     setDueChoices((current) => ({ ...current, [listId]: 'custom' }));
   }
 
+  // The + button (or Return) on a list: adds the typed chore with the chosen deadline, if any.
+  // On success the box and the deadline choice reset; on failure the text stays so it can be retried.
   async function handleAddItem(listId: string) {
     const text = (drafts[listId] ?? '').trim();
     if (text === '') return;
@@ -184,6 +191,7 @@ export function ChoresScreen({
     }
   }
 
+  // "Create list": makes a new list for the person chosen in the chips (Me, a roommate, or Whole house).
   async function handleCreateList() {
     if (creating) return;
     setCreating(true);

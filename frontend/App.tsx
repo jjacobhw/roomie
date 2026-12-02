@@ -28,6 +28,8 @@ function AppContent() {
   // Lets a slow answer be ignored if the user has already signed out (or in as someone else).
   const attempt = useRef(0);
 
+  // Signed in or signed up: remember the session (on a real server), then ask the server whether
+  // this person is already in a household, to open either their chat or the create / join screen.
   const handleAuthenticated = useCallback((newSession: Session) => {
     const thisAttempt = ++attempt.current;
     if (!USING_MOCK) void saveSession(newSession);
@@ -51,6 +53,7 @@ function AppContent() {
       });
   }, []);
 
+  // Back to a clean signed-out app: forgets the saved session and every screen's state.
   const reset = useCallback(() => {
     attempt.current++;
     void clearSession();
@@ -104,6 +107,7 @@ function AppContent() {
     [session],
   );
 
+  // Left the household (or was removed): stay signed in, go back to create / join.
   const handleLeft = useCallback(() => {
     setInviteCode(null);
     setHouseholdName(null);
@@ -124,6 +128,7 @@ function AppContent() {
     reset();
   }, [session, reset]);
 
+  // The username was changed in the profile menu: keep the same session, just with the new name.
   const handleUsernameChanged = useCallback((user: Session['user']) => {
     setSession((current) => {
       if (!current) return current;

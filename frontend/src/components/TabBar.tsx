@@ -28,6 +28,7 @@ type Props<K extends string> = {
 
 // The bar at the bottom of the screen for switching between the app's main sections.
 export function TabBar<K extends string>({ tabs, active, onChange, bottomInset = 0 }: Props<K>) {
+  // Half the space above the icons, half below, so they sit in the middle of the white bar.
   const verticalPadding = (BASE_VERTICAL_PADDING + bottomInset) / 2;
   return (
     <View style={[styles.bar, { paddingTop: verticalPadding, paddingBottom: verticalPadding }]}>
