@@ -12,3 +12,13 @@ export function sortMembers(members: HouseholdMember[]): HouseholdMember[] {
 export function initial(username: string): string {
   return (username.trim()[0] ?? '?').toUpperCase();
 }
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+// US-4-T-15: whether the signed-in user may remove `member` from the household, which decides
+// where the Members screen shows a Remove button. Only the owner may, never on their own row,
+// and only for someone whose account id the server sent (the id is what the request names).
+export function canRemoveMember(members: HouseholdMember[], username: string, member: HouseholdMember): boolean {
+  const iAmOwner = members.some((m) => m.role === 'owner' && sameName(m.username, username));
+  return iAmOwner && !sameName(member.username, username) && typeof member.id === 'string' && member.id !== '';
+}

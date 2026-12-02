@@ -862,6 +862,53 @@ export function registerRoutes(app: Express, pool: Pool): void {
   });
   app.delete('/conversations/:inviteCode/members', removeConversationMember);
 
+  // US-4-T-15: the owner removes another member (someone who moved out, or joined by mistake).
+  // Only the owner may. The owner can't remove themselves this way: "Leave household" (above)
+  // handles that and hands ownership on. Their messages, chores and expenses stay, as when leaving.
+  app.delete('/conversations/:inviteCode/members/:userId', authenticated(pool, async (request, response) => {
+    const inviteCode = routeParam(request, 'inviteCode');
+    const userId = routeParam(request, 'userId');
+
+    // The household, and the caller's role in it (null when they aren't in it).
+    const household = await pool.query<{ id: string; role: string | null }>(
+      `SELECT h.id, hm.role
+       FROM households h
+       LEFT JOIN household_members hm
+         ON hm.household_id = h.id AND hm.user_id = $2
+       WHERE h.invite_code = $1`,
+      [inviteCode, request.authUser.id]
+    );
+    if (household.rows.length === 0) {
+      response.status(404).json({ error: 'Conversation not found.' });
+      return;
+    }
+    if (household.rows[0].role !== 'owner') {
+      response.status(403).json({ error: 'Only the owner can remove members.' });
+      return;
+    }
+    if (userId.toLowerCase() === request.authUser.id.toLowerCase()) {
+      response.status(400).json({ error: 'Use Leave household to leave your own household.' });
+      return;
+    }
+    if (!UUID_PATTERN.test(userId)) {
+      response.status(404).json({ error: 'Member not found.' });
+      return;
+    }
+
+    // Limited to this household, so it can never remove someone from another one.
+    const removed = await pool.query(
+      `DELETE FROM household_members
+       WHERE household_id = $1 AND user_id = $2 AND role <> 'owner'
+       RETURNING user_id`,
+      [household.rows[0].id, userId]
+    );
+    if (removed.rows.length === 0) {
+      response.status(404).json({ error: 'Member not found.' });
+      return;
+    }
+    response.status(204).end();
+  }));
+
   app.delete('/users/:username', authenticated(pool, async (request, response) => {
     if (routeParam(request, 'username').toLowerCase() !== request.authUser.username.toLowerCase()) {
       response.status(403).json({ error: 'You can only delete your signed-in account.' });

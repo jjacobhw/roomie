@@ -260,6 +260,11 @@ export async function leaveConversation(token: string, inviteCode: string): Prom
   await request('DELETE', `/conversations/${enc(inviteCode)}/members`, { token });
 }
 
+// US-4-T-15: the owner removes another member, by account id. Only the owner may (403 otherwise).
+export async function removeMember(token: string, inviteCode: string, memberId: string): Promise<void> {
+  await request('DELETE', `/conversations/${enc(inviteCode)}/members/${enc(memberId)}`, { token });
+}
+
 export async function getMessages(token: string, inviteCode: string): Promise<Message[]> {
   const data = await request('GET', `/messages/${enc(inviteCode)}`, { token });
   const list: unknown[] = Array.isArray(data?.messages) ? data.messages : [];
