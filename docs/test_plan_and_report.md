@@ -21,7 +21,7 @@ This test plan verifies that **Roomie** meets its functional goals (`G1`–`G5`)
 ### Out of Scope (Design Non-Goals)
 * Real money transfers or payment gateway processing (handled externally via Venmo/Zelle/cash).
 * Multi-household simultaneous membership.
-* Receipt OCR scanning, AI features, or public App Store/Play Store distribution.
+* Phone calls or video calls between members.
 
 ---
 
