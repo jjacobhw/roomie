@@ -27,6 +27,7 @@ import { registerChoreRoutes } from './chores.ts';
 import { registerUploadRoutes } from './uploads.ts';
 import { notifyExpenseAdded, registerNotificationRoutes } from './notifications.ts';
 import { registerExpenseRoutes } from './expenses.ts';
+import { verifyFirebaseIdToken } from './firebaseAuth.ts';
 
 const SESSION_LIFETIME_DAYS = 30;
 const MESSAGE_COOLDOWN_MS = 3000;
@@ -386,6 +387,61 @@ export function registerRoutes(app: Express, pool: Pool): void {
       user: { id: account.id, username: account.username },
       token: await createSession(pool, account.id),
     });
+  }));
+
+  // Google sign in: the app signs in with Firebase, then sends us the Firebase ID token.
+  // We verify it, find or create the matching user, and hand back our normal session token.
+  app.post('/sessions/google', asyncRoute(async (request, response) => {
+    const body: unknown = request.body;
+    if (!isRecord(body) || typeof body.idToken !== 'string' || body.idToken === '') {
+      response.status(400).json({ error: 'idToken must be a string.' });
+      return;
+    }
+
+    let identity;
+    try {
+      identity = await verifyFirebaseIdToken(body.idToken);
+    } catch {
+      response.status(401).json({ error: 'Google sign-in could not be verified.' });
+      return;
+    }
+
+    const existing = await pool.query<{ id: string; username: string }>(
+      `SELECT id, display_name AS username FROM users WHERE firebase_uid = $1`,
+      [identity.uid]
+    );
+    let user = existing.rows[0];
+
+    if (!user) {
+      // display_name must be unique (case-insensitive) and at most 50 characters.
+      const base = (identity.name ?? identity.email?.split('@')[0] ?? 'user').trim().slice(0, 44) || 'user';
+      for (let attempt = 0; !user && attempt < 5; attempt++) {
+        const candidate = attempt === 0 ? base : `${base}${Math.floor(1000 + Math.random() * 9000)}`;
+        try {
+          const created = await pool.query<{ id: string; username: string }>(
+            `INSERT INTO users (firebase_uid, display_name, avatar_url)
+             VALUES ($1, $2, $3)
+             RETURNING id, display_name AS username`,
+            [identity.uid, candidate, identity.picture ?? null]
+          );
+          user = created.rows[0];
+        } catch (error) {
+          if (!isUniqueViolation(error)) throw error;
+          // Either the name is taken (retry with a suffix) or a parallel request created this user.
+          const raced = await pool.query<{ id: string; username: string }>(
+            `SELECT id, display_name AS username FROM users WHERE firebase_uid = $1`,
+            [identity.uid]
+          );
+          user = raced.rows[0];
+        }
+      }
+      if (!user) {
+        response.status(409).json({ error: 'Could not pick a username for this account.' });
+        return;
+      }
+    }
+
+    response.json({ user, token: await createSession(pool, user.id) });
   }));
 
   app.delete('/sessions', authenticated(pool, async (request, response) => {
