@@ -19,10 +19,12 @@ import {
   getMembers,
   getMyConversation,
   leaveConversation,
+  removeMember,
   renameConversation,
 } from '../services/messagingApi';
 import { HOUSEHOLD_NAME_MAX_LENGTH, HouseholdMember, MessagingError } from '../types/messaging';
-import { initial } from '../utils/members';
+import { confirmAction } from '../utils/confirm';
+import { canRemoveMember, initial } from '../utils/members';
 
 type Props = {
   username: string;
@@ -76,6 +78,9 @@ export function HouseholdInfoScreen({
   const [renameError, setRenameError] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [leaveError, setLeaveError] = useState<string | null>(null);
+  // US-4-T-15: the member being removed right now (by id), and why the last removal failed.
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const me = username.toLowerCase();
@@ -155,6 +160,27 @@ export function HouseholdInfoScreen({
       setRenameError(messageFor(e));
     }
     setSaving(false);
+  }
+
+  // US-4-T-15: the owner removes someone, after confirming. The row goes away once the server agrees.
+  async function handleRemove(member: HouseholdMember) {
+    if (!member.id || removingId) return;
+    const sure = await confirmAction(
+      `Remove ${member.username}?`,
+      "They will lose access to this household's chat, chores, and expenses. They can rejoin with the invite code.",
+      'Remove',
+    );
+    if (!sure) return;
+    const id = member.id;
+    setRemovingId(id);
+    setRemoveError(null);
+    try {
+      await removeMember(token, inviteCode, id);
+      setMembers((current) => current?.filter((m) => m.id !== id) ?? current);
+    } catch (e) {
+      setRemoveError(messageFor(e));
+    }
+    setRemovingId(null);
   }
 
   async function handleLeave() {
@@ -298,11 +324,28 @@ export function HouseholdInfoScreen({
                     {isMe ? ' (you)' : ''}
                   </Text>
                   {member.role === 'owner' && <Text style={styles.ownerTag}>Owner</Text>}
+                  {canRemoveMember(members, username, member) && (
+                    <Pressable
+                      accessibilityLabel={`Remove ${member.username}`}
+                      accessibilityRole="button"
+                      disabled={removingId !== null}
+                      hitSlop={6}
+                      onPress={() => handleRemove(member)}
+                      style={styles.removeButton}
+                    >
+                      {removingId === member.id ? (
+                        <ActivityIndicator color={colors.error} size="small" />
+                      ) : (
+                        <Text style={styles.removeButtonText}>Remove</Text>
+                      )}
+                    </Pressable>
+                  )}
                 </View>
               );
             })}
           </View>
         )}
+        {removeError && <Text style={[styles.inlineError, styles.centerText]}>{removeError}</Text>}
 
         <View style={styles.spacer} />
 
@@ -509,6 +552,21 @@ const styles = StyleSheet.create({
   ownerTag: {
     color: colors.textMuted,
     fontSize: 13,
+  },
+  removeButton: {
+    minHeight: 32,
+    minWidth: 72,
+    marginLeft: 8,
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceMuted,
+  },
+  removeButtonText: {
+    color: colors.error,
+    fontSize: 13,
+    fontWeight: '700',
   },
   retry: {
     alignSelf: 'center',

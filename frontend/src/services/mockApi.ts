@@ -332,6 +332,25 @@ export async function renameConversation(token: string, inviteCode: string, name
 
 // Like the server: an owner who leaves hands the house to the longest-standing member,
 // and the last person out deletes it.
+// US-4-T-15: same rules and messages as DELETE /conversations/:inviteCode/members/:userId.
+export async function removeMember(token: string, inviteCode: string, targetId: string): Promise<void> {
+  await delay();
+  const account = accountFor(token);
+  const house = houses.get(inviteCode);
+  if (!house) throw new MessagingError('CONVERSATION_NOT_FOUND', 'Conversation not found.');
+  if (house.owner !== account.username || !house.members.includes(account.username)) {
+    throw new MessagingError('NOT_A_MEMBER', 'Only the owner can remove members.');
+  }
+  if (targetId.toLowerCase() === memberId(account.username).toLowerCase()) {
+    throw new MessagingError('INVALID_INPUT', 'Use Leave household to leave your own household.');
+  }
+  const target = house.members.find((username) => memberId(username) === targetId);
+  if (target === undefined || target === house.owner) {
+    throw new MessagingError('CONVERSATION_NOT_FOUND', 'Member not found.');
+  }
+  house.members = house.members.filter((username) => username !== target);
+}
+
 export async function leaveConversation(token: string, inviteCode: string): Promise<void> {
   await delay();
   const account = accountFor(token);

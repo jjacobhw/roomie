@@ -30,6 +30,7 @@ export const deleteChoreItem = api.deleteChoreItem;
 export const getMembers = api.getMembers;
 export const renameConversation = api.renameConversation;
 export const leaveConversation = api.leaveConversation;
+export const removeMember = api.removeMember;
 export const changeUsername = api.changeUsername;
 export const renameUsername = api.renameUsername;
 export const getExpenses = api.getExpenses;
