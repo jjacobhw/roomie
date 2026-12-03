@@ -217,6 +217,8 @@ export function HouseholdInfoScreen({
       <StatusBar style="dark" />
       <View style={styles.header}>
         <Pressable
+          // [BUTTON: Back] The ‹ arrow: closes the household screen.
+          // Goes to: onBack -> App goes back to the tabs
           accessibilityRole="button"
           accessibilityLabel="Back to the board"
           onPress={onBack}
@@ -248,6 +250,8 @@ export function HouseholdInfoScreen({
               {renameError && <Text style={styles.inlineError}>{renameError}</Text>}
               <View style={styles.row}>
                 <Pressable
+                  // [BUTTON: Cancel rename] Stops renaming and keeps the old household name.
+                  // Goes to: setEditing(false) (this screen only)
                   accessibilityRole="button"
                   onPress={() => setEditing(false)}
                   disabled={saving}
@@ -256,6 +260,8 @@ export function HouseholdInfoScreen({
                   <Text style={styles.outlineButtonText}>Cancel</Text>
                 </Pressable>
                 <Pressable
+                  // [BUTTON: Save household name] Saves the new household name (owner only).
+                  // Goes to: handleSave -> renameConversation -> PATCH /conversations/:code -> App.onRenamed
                   accessibilityRole="button"
                   onPress={handleSave}
                   disabled={saving}
@@ -276,6 +282,8 @@ export function HouseholdInfoScreen({
               </Text>
               {isOwner && (
                 <Pressable
+                  // [BUTTON: Rename] Turns the household's name into a text box (owner only).
+                  // Goes to: startEditing (this screen only)
                   accessibilityRole="button"
                   accessibilityLabel="Rename household"
                   onPress={startEditing}
@@ -294,6 +302,8 @@ export function HouseholdInfoScreen({
           </Text>
           <View style={styles.row}>
             <Pressable
+              // [BUTTON: Copy code] Copies the invite code to the clipboard.
+              // Goes to: handleCopy -> Clipboard (no server call)
               accessibilityRole="button"
               onPress={handleCopy}
               style={[styles.button, styles.outlineButton, styles.rowButton]}
@@ -301,6 +311,8 @@ export function HouseholdInfoScreen({
               <Text style={styles.outlineButtonText}>{copied ? 'Copied!' : 'Copy code'}</Text>
             </Pressable>
             <Pressable
+              // [BUTTON: Share] Opens the phone's share sheet with an invite message.
+              // Goes to: handleShare -> Share.share (falls back to Copy code)
               accessibilityRole="button"
               onPress={handleShare}
               style={[styles.button, styles.filledButton, styles.rowButton]}
@@ -314,7 +326,10 @@ export function HouseholdInfoScreen({
         {loadError ? (
           <View style={styles.card}>
             <Text style={styles.inlineError}>{loadError}</Text>
-            <Pressable accessibilityRole="button" onPress={load} style={styles.retry}>
+            <Pressable
+              // [BUTTON: Try again (members)] Tries loading the member list again after an error.
+              // Goes to: load -> getMembers + getMyConversation -> GET /conversations/:code/users, GET /conversations
+              accessibilityRole="button" onPress={load} style={styles.retry}>
               <Text style={styles.renameLinkText}>Try again</Text>
             </Pressable>
           </View>
@@ -336,6 +351,8 @@ export function HouseholdInfoScreen({
                   {member.role === 'owner' && <Text style={styles.ownerTag}>Owner</Text>}
                   {canRemoveMember(members, username, member) && (
                     <Pressable
+                      // [BUTTON: Remove member] Removes that roommate from the household, after asking (owner only, US-4-T-15).
+                      // Goes to: handleRemove -> removeMember -> DELETE /conversations/:code/members/:userId
                       accessibilityLabel={`Remove ${member.username}`}
                       accessibilityRole="button"
                       disabled={removingId !== null}
@@ -361,6 +378,8 @@ export function HouseholdInfoScreen({
 
         {leaveError && <Text style={[styles.inlineError, styles.centerText]}>{leaveError}</Text>}
         <Pressable
+          // [BUTTON: Leave household] Leaves the household, after asking.
+          // Goes to: handleLeave -> leaveConversation -> DELETE /conversations/:code/members -> App.handleLeft
           accessibilityRole="button"
           onPress={handleLeave}
           disabled={leaving}
@@ -372,7 +391,10 @@ export function HouseholdInfoScreen({
             <Text style={styles.leaveButtonText}>Leave household</Text>
           )}
         </Pressable>
-        <Pressable accessibilityRole="button" onPress={onLogout} style={styles.logoutButton}>
+        <Pressable
+          // [BUTTON: Log out (household screen)] Signs out.
+          // Goes to: onLogout -> App.handleLogout -> DELETE /push-tokens, then DELETE /sessions
+          accessibilityRole="button" onPress={onLogout} style={styles.logoutButton}>
           <Text style={styles.logoutText}>Log out</Text>
         </Pressable>
       </ScrollView>

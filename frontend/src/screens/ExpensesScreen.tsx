@@ -135,7 +135,10 @@ export function ExpensesScreen({ username, token, inviteCode, onSessionExpired, 
         >
           {actionError && <Text style={styles.banner}>{actionError}</Text>}
           {loadError && (
-            <Pressable onPress={refresh}>
+            <Pressable
+              // [BUTTON: Retry loading expenses] Tapping the error message tries loading the expenses again.
+              // Goes to: refresh (useExpenses) -> getExpenses -> GET /conversations/:code/expenses
+              onPress={refresh}>
               <Text style={styles.banner}>{loadError} (tap to retry)</Text>
             </Pressable>
           )}
@@ -184,7 +187,10 @@ export function ExpensesScreen({ username, token, inviteCode, onSessionExpired, 
         </ScrollView>
       </KeyboardAvoidingView>
 
-      <Pressable accessibilityLabel="Add expense" accessibilityRole="button" onPress={openSheet} style={styles.fab}>
+      <Pressable
+        // [BUTTON: Add expense (+)] The round + button: opens the Add expense sheet.
+        // Goes to: openSheet -> AddExpenseSheet
+        accessibilityLabel="Add expense" accessibilityRole="button" onPress={openSheet} style={styles.fab}>
         <Text style={styles.fabText}>+</Text>
       </Pressable>
 

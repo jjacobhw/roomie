@@ -111,12 +111,18 @@ export function AddExpenseSheet({ visible, onClose, username, members, onSubmit 
   return (
     <Modal animationType="slide" onRequestClose={onClose} transparent visible={visible}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.overlay}>
-        <Pressable accessibilityLabel="Close" onPress={onClose} style={styles.backdrop} />
+        <Pressable
+          // [BUTTON: Close sheet (tap outside)] Tapping the dark area above the sheet closes it without saving.
+          // Goes to: onClose -> ExpensesScreen hides the sheet
+          accessibilityLabel="Close" onPress={onClose} style={styles.backdrop} />
         <View style={[styles.sheet, { paddingBottom: 20 + insets.bottom }]}>
           <View style={styles.handle} />
           <View style={styles.header}>
             <Text style={styles.heading}>Add expense</Text>
-            <Pressable accessibilityLabel="Close" accessibilityRole="button" hitSlop={10} onPress={onClose}>
+            <Pressable
+              // [BUTTON: Close sheet (✕)] Closes the Add expense sheet without saving.
+              // Goes to: onClose -> ExpensesScreen hides the sheet
+              accessibilityLabel="Close" accessibilityRole="button" hitSlop={10} onPress={onClose}>
               <Text style={styles.close}>✕</Text>
             </Pressable>
           </View>
@@ -161,6 +167,8 @@ export function AddExpenseSheet({ visible, onClose, username, members, onSubmit 
                 const on = selected.includes(keyOf(member));
                 return (
                   <Pressable
+                    // [BUTTON: Split with (member chip)] Adds or removes a roommate from the people splitting this expense.
+                    // Goes to: toggle(member) (this sheet only; used by handleSubmit)
                     key={keyOf(member)}
                     accessibilityRole="button"
                     accessibilityState={{ selected: on }}
@@ -187,6 +195,8 @@ export function AddExpenseSheet({ visible, onClose, username, members, onSubmit 
           </ScrollView>
 
           <Pressable
+            // [BUTTON: Add expense (save)] Saves the expense, split evenly between the chosen people.
+            // Goes to: handleSubmit -> onSubmit -> useExpenses.create -> createExpense -> POST /conversations/:code/expenses
             accessibilityRole="button"
             disabled={!canSubmit}
             onPress={handleSubmit}

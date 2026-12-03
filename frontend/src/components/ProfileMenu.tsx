@@ -87,6 +87,8 @@ export function ProfileMenu({
   return (
     <View>
       <Pressable
+        // [BUTTON: Profile (You)] The picture and "You" in the header: opens or closes the profile menu.
+        // Goes to: setOpen / close (this menu only)
         accessibilityRole="button"
         accessibilityLabel="Profile menu"
         accessibilityState={{ expanded: open }}
@@ -106,7 +108,10 @@ export function ProfileMenu({
         animationType="fade"
         onRequestClose={close}
       >
-        <Pressable accessibilityRole="button" accessibilityLabel="Close profile menu" onPress={close} style={styles.backdrop}>
+        <Pressable
+          // [BUTTON: Close profile menu (tap outside)] Tapping outside the menu closes it.
+          // Goes to: close (this menu only)
+          accessibilityRole="button" accessibilityLabel="Close profile menu" onPress={close} style={styles.backdrop}>
           <View
             onStartShouldSetResponder={() => true}
             style={[styles.menu, menuAlign === 'left' ? styles.menuLeft : styles.menuRight]}
@@ -130,6 +135,8 @@ export function ProfileMenu({
                 {error && <Text style={styles.error}>{error}</Text>}
                 <View style={styles.actions}>
                   <Pressable
+                    // [BUTTON: Cancel (username)] Closes the username form without saving.
+                    // Goes to: close (this menu only)
                     accessibilityRole="button"
                     disabled={saving}
                     onPress={close}
@@ -138,6 +145,8 @@ export function ProfileMenu({
                     <Text style={styles.cancelText}>Cancel</Text>
                   </Pressable>
                   <Pressable
+                    // [BUTTON: Save username] Saves your new username.
+                    // Goes to: save -> changeUsername -> PATCH /users/me -> onUsernameChanged (App keeps the same session)
                     accessibilityRole="button"
                     disabled={saving}
                     onPress={save}
@@ -149,6 +158,8 @@ export function ProfileMenu({
               </View>
             ) : (
               <Pressable
+                // [BUTTON: Change username] Opens the form to change your username.
+                // Goes to: startEditing (this menu only)
                 accessibilityRole="button"
                 accessibilityLabel="Change username"
                 onPress={startEditing}

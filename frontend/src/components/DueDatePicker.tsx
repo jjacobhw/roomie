@@ -77,7 +77,10 @@ function SheetDuePicker({ visible, initial, onPick, onCancel }: Props) {
   return (
     <Modal animationType="slide" onRequestClose={onCancel} transparent visible={visible}>
       <View style={styles.backdrop}>
-        <Pressable accessibilityLabel="Close" onPress={onCancel} style={styles.backdropTap} />
+        <Pressable
+          // [BUTTON: Close picker (tap outside)] Tapping above the sheet closes the picker without setting a time.
+          // Goes to: onCancel -> ChoresScreen closes the picker
+          accessibilityLabel="Close" onPress={onCancel} style={styles.backdropTap} />
         <View style={[styles.sheet, { paddingBottom: 16 + insets.bottom }]}>
           <Text style={styles.title}>Due date and time</Text>
 
@@ -111,10 +114,15 @@ function SheetDuePicker({ visible, initial, onPick, onCancel }: Props) {
           {problem && <Text style={styles.problem}>{problem}</Text>}
 
           <View style={styles.buttons}>
-            <Pressable accessibilityRole="button" onPress={onCancel} style={[styles.button, styles.cancelButton]}>
+            <Pressable
+              // [BUTTON: Cancel (due time)] Closes the picker without setting a time.
+              // Goes to: onCancel -> ChoresScreen closes the picker
+              accessibilityRole="button" onPress={onCancel} style={[styles.button, styles.cancelButton]}>
               <Text style={styles.cancelText}>Cancel</Text>
             </Pressable>
             <Pressable
+              // [BUTTON: Set due time] Uses the picked date and time as the next chore's deadline.
+              // Goes to: onPick(draft) -> ChoresScreen.handlePickDue (sent to the server only when the chore is added)
               accessibilityRole="button"
               accessibilityState={{ disabled: problem !== null }}
               disabled={problem !== null}
