@@ -32,6 +32,8 @@ export function MessageBubble({ message, isMine }: Props) {
         {message.attachments.map((attachment) =>
           isPreviewableImage(attachment.contentType) ? (
             <Pressable
+              // [BUTTON: Open image] Tapping a picture in a message opens it full size.
+              // Goes to: setViewing(attachment) -> the full-size viewer below (no server call)
               accessibilityLabel={`Open image ${attachment.fileName}`}
               accessibilityRole="imagebutton"
               key={attachment.id}
@@ -47,6 +49,8 @@ export function MessageBubble({ message, isMine }: Props) {
             </Pressable>
           ) : (
             <Pressable
+              // [BUTTON: Open file] Tapping a file chip opens the file.
+              // Goes to: Linking.openURL(attachment.url) -> the download link the server sent with the message
               accessibilityRole="link"
               key={attachment.id}
               onPress={() => Linking.openURL(attachment.url)}
@@ -76,7 +80,10 @@ export function MessageBubble({ message, isMine }: Props) {
       </View>
 
       <Modal animationType="fade" onRequestClose={() => setViewing(null)} transparent visible={viewing !== null}>
-        <Pressable accessibilityLabel="Close image" onPress={() => setViewing(null)} style={styles.viewer}>
+        <Pressable
+          // [BUTTON: Close image] Tapping the full-size picture closes it.
+          // Goes to: setViewing(null) (this screen only)
+          accessibilityLabel="Close image" onPress={() => setViewing(null)} style={styles.viewer}>
           {viewing && (
             <Image
               accessibilityLabel={viewing.fileName}

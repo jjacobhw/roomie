@@ -152,6 +152,8 @@ export function AuthScreen({ onAuthenticated }: Props) {
           />
 
           <Pressable
+            // [BUTTON: Sign in / Sign up] Signs you in, or creates your account in sign-up mode.
+            // Goes to: submit() -> signIn / signUp (messagingApi) -> POST /sessions or POST /users -> App.handleAuthenticated
             accessibilityRole="button"
             disabled={busy}
             onPress={submit}
@@ -170,6 +172,8 @@ export function AuthScreen({ onAuthenticated }: Props) {
                 <View style={styles.dividerLine} />
               </View>
               <Pressable
+                // [BUTTON: Continue with Google] Signs in with your Google account.
+                // Goes to: submitGoogle() -> Google sign-in (services/googleAuth) -> signInWithGoogle -> POST /sessions/google
                 accessibilityRole="button"
                 disabled={busy || !googleEnabled}
                 onPress={submitGoogle}
@@ -185,7 +189,10 @@ export function AuthScreen({ onAuthenticated }: Props) {
             {error && <Text style={styles.error}>{error}</Text>}
           </View>
 
-          <Pressable accessibilityRole="button" disabled={busy} onPress={switchMode} style={styles.switchMode}>
+          <Pressable
+            // [BUTTON: Switch sign in / sign up] Flips the form between "Sign in" and "Create an account".
+            // Goes to: switchMode() (this screen only, no server call)
+            accessibilityRole="button" disabled={busy} onPress={switchMode} style={styles.switchMode}>
             <Text style={styles.switchModeText}>
               {isSignUp ? "Already have an account? Sign in" : "New here? Create an account"}
             </Text>

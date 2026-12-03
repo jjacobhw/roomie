@@ -112,6 +112,8 @@ export function Composer({ onSend, sending, onAttach, uploading }: Props) {
             {attached.name}
           </Text>
           <Pressable
+            // [BUTTON: Remove attachment] The ✕ on a picked file: drops it before sending.
+            // Goes to: setAttached(null) (this screen only, no server call)
             accessibilityLabel="Remove attachment"
             accessibilityRole="button"
             onPress={() => setAttached(null)}
@@ -136,6 +138,8 @@ export function Composer({ onSend, sending, onAttach, uploading }: Props) {
           value={draft}
         />
         <Pressable
+          // [BUTTON: Post as alert] The bell: turns the next message into a pinned alert, or back to normal.
+          // Goes to: setAsAlert -> sent as isAlert with the message by handleSend
           accessibilityLabel={asAlert ? 'Posting as alert (tap to turn off)' : 'Post as alert'}
           accessibilityRole="button"
           accessibilityState={{ selected: asAlert }}
@@ -145,6 +149,8 @@ export function Composer({ onSend, sending, onAttach, uploading }: Props) {
           <Text style={styles.attachButtonText}>🔔</Text>
         </Pressable>
         <Pressable
+          // [BUTTON: Attach photo] Picks a photo from the library and uploads it.
+          // Goes to: handlePickPhoto -> onAttach -> useConversation.upload -> uploadAttachment -> POST /conversations/:code/attachments, file to storage, POST /attachments/:id/complete
           accessibilityLabel="Attach photo"
           accessibilityRole="button"
           disabled={uploading}
@@ -154,6 +160,8 @@ export function Composer({ onSend, sending, onAttach, uploading }: Props) {
           <Text style={styles.attachButtonText}>🖼️</Text>
         </Pressable>
         <Pressable
+          // [BUTTON: Attach file] Picks a file (PDF, text, image) and uploads it.
+          // Goes to: handleAttach -> onAttach -> useConversation.upload -> uploadAttachment -> POST /conversations/:code/attachments, file to storage, POST /attachments/:id/complete
           accessibilityLabel="Attach file"
           accessibilityRole="button"
           disabled={uploading}
@@ -167,6 +175,8 @@ export function Composer({ onSend, sending, onAttach, uploading }: Props) {
           )}
         </Pressable>
         <Pressable
+          // [BUTTON: Send message] The ↑ button: sends the message and any attachment.
+          // Goes to: handleSend -> onSend -> useConversation.send -> sendMessage -> POST /messages/:code
           accessibilityLabel="Send message"
           accessibilityRole="button"
           disabled={!canSend}

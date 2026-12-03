@@ -79,6 +79,8 @@ export function JoinScreen({ username, token, onEnter, onLogout, onSessionExpire
               Signed in as <Text style={styles.signedInName}>{username}</Text>
             </Text>
             <Pressable
+              // [BUTTON: Log out (join screen)] Signs out from the create / join screen.
+              // Goes to: onLogout -> App.handleLogout -> DELETE /push-tokens, then DELETE /sessions
               accessibilityRole="button"
               onPress={onLogout}
               style={styles.logoutLink}
@@ -105,6 +107,8 @@ export function JoinScreen({ username, token, onEnter, onLogout, onSessionExpire
                 </Text>
               </View>
               <Pressable
+                // [BUTTON: Go to chat] After creating a household, opens its chat.
+                // Goes to: onEnter(createdCode) -> App.handleEnter -> shows MainTabs
                 accessibilityRole="button"
                 onPress={() => onEnter(createdCode)}
                 style={styles.primaryButton}
@@ -115,6 +119,8 @@ export function JoinScreen({ username, token, onEnter, onLogout, onSessionExpire
           ) : (
             <>
               <Pressable
+                // [BUTTON: Create a Household] Makes a new household and shows its invite code.
+                // Goes to: handleCreate -> createConversation -> POST /conversations
                 accessibilityRole="button"
                 disabled={busy}
                 onPress={handleCreate}
@@ -146,6 +152,8 @@ export function JoinScreen({ username, token, onEnter, onLogout, onSessionExpire
                 value={code}
               />
               <Pressable
+                // [BUTTON: Join a Household] Joins the household with the typed invite code, then opens its chat.
+                // Goes to: handleJoin -> joinConversation -> POST /conversations/:code/members -> onEnter
                 accessibilityRole="button"
                 disabled={!canJoin}
                 onPress={handleJoin}

@@ -43,6 +43,8 @@ export function AlertBanner({ alert, username, onAcknowledge }: Props) {
       </View>
       {canAcknowledge(alert, username) && (
         <Pressable
+          // [BUTTON: Got it (alert)] Marks the pinned alert as seen by you.
+          // Goes to: handleAcknowledge -> onAcknowledge -> useConversation.acknowledge -> markAlertSeen -> POST /alerts/:id/seen
           accessibilityLabel="Mark alert as seen"
           accessibilityRole="button"
           disabled={busy}

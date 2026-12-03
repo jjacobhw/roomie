@@ -47,6 +47,8 @@ export function ExpenseRow({ expense, me, expanded, onPress, canDelete, deleting
 
   return (
     <Pressable
+      // [BUTTON: Expense row (open / close)] Opens or closes the row to show who owes what.
+      // Goes to: onPress -> ExpensesScreen.toggle (this screen only; turns the arrow)
       accessibilityRole="button"
       accessibilityState={{ expanded }}
       accessibilityHint={expanded ? 'Hides who owes what' : 'Shows who owes what'}
@@ -128,6 +130,8 @@ function Shares({
             </Text>
             {canMark ? (
               <Pressable
+                // [BUTTON: Mark paid / I paid] Marks one person's share of the expense as paid back.
+                // Goes to: onMarkPaid -> ExpensesScreen.handleMarkPaid -> useExpenses.markPaid -> setExpenseSharePaid -> PATCH /conversations/:code/expenses/:id/splits/:userId
                 accessibilityLabel={isMe ? `Mark your share of ${expense.title} as paid` : `Mark ${split.username}'s share as paid`}
                 accessibilityRole="button"
                 hitSlop={8}
@@ -147,6 +151,8 @@ function Shares({
 
       {canDelete && (
         <Pressable
+          // [BUTTON: Delete expense] Deletes an expense you paid for, after asking.
+          // Goes to: onDelete -> ExpensesScreen.handleDelete -> useExpenses.remove -> deleteExpense -> DELETE /conversations/:code/expenses/:id
           accessibilityLabel={`Delete ${expense.title}`}
           accessibilityRole="button"
           disabled={deleting}

@@ -36,6 +36,8 @@ export function TabBar<K extends string>({ tabs, active, onChange, bottomInset =
         const selected = tab.key === active;
         return (
           <Pressable
+            // [BUTTON: Tab (Chores / Chat / Expenses)] Switches to that tab at the bottom of the screen.
+            // Goes to: onChange -> MainTabs setTab (no server call)
             key={tab.key}
             accessibilityLabel={tab.badge ? `${tab.label}, ${tab.badge} ${tab.key === 'chat' ? 'unread' : 'to do'}` : tab.label}
             accessibilityRole="tab"

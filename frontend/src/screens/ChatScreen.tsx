@@ -75,6 +75,8 @@ export function ChatScreen({
             </Text>
           </View>
           <Pressable
+            // [BUTTON: Members] Opens the household screen (members, invite code, rename, leave, log out).
+            // Goes to: onOpenInfo -> App shows HouseholdInfoScreen
             accessibilityRole="button"
             accessibilityLabel="Household info and members"
             onPress={onOpenInfo}

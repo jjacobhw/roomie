@@ -267,6 +267,8 @@ export function ChoresScreen({
                   <View key={item.id} style={styles.itemRow}>
                     {canManage ? (
                       <Pressable
+                        // [BUTTON: Chore checkbox] Checks a chore off, or un-checks it.
+                        // Goes to: handleToggle -> useChores.toggle -> setChoreItemDone -> PATCH /chores/items/:id
                         accessibilityLabel={`${item.text}, ${item.isDone ? 'done' : 'not done'}`}
                         accessibilityRole="checkbox"
                         accessibilityState={{ checked: item.isDone }}
@@ -291,6 +293,8 @@ export function ChoresScreen({
                     )}
                     {canManage && (
                       <Pressable
+                        // [BUTTON: Delete chore] The ✕ next to a chore: deletes that one chore.
+                        // Goes to: handleDeleteItem -> useChores.removeItem -> deleteChoreItem -> DELETE /chores/items/:id
                         accessibilityLabel={`Delete ${item.text}`}
                         accessibilityRole="button"
                         hitSlop={8}
@@ -318,6 +322,8 @@ export function ChoresScreen({
                         value={draft}
                       />
                       <Pressable
+                        // [BUTTON: Add chore] The + button: adds the typed chore with the chosen deadline.
+                        // Goes to: handleAddItem -> useChores.addItem -> createChoreItem -> POST /chores/:listId/items
                         accessibilityLabel="Add chore"
                         accessibilityRole="button"
                         disabled={draft.trim() === ''}
@@ -332,6 +338,8 @@ export function ChoresScreen({
                         const selected = (dueChoices[list.id] ?? 'none') === choice.key;
                         return (
                           <Pressable
+                            // [BUTTON: Deadline choice] No deadline / Today / Tomorrow / In 3 days / In a week, for the next chore added (11:59 PM that day).
+                            // Goes to: setDueChoices (this screen only; used by handleAddItem)
                             key={choice.key}
                             accessibilityLabel={`Deadline: ${choice.label}`}
                             accessibilityRole="radio"
@@ -348,6 +356,8 @@ export function ChoresScreen({
                         const label = selected ? capitalize(whenLabel(customDue[list.id].toISOString(), now)) : 'Pick a time…';
                         return (
                           <Pressable
+                            // [BUTTON: Pick a time] Opens the date and time picker for an exact deadline.
+                            // Goes to: setPickingFor -> DueDatePicker -> handlePickDue
                             accessibilityHint="Opens a calendar to pick an exact date and time"
                             accessibilityLabel={selected ? `Deadline: ${label}. Tap to change` : 'Deadline: pick a date and time'}
                             accessibilityRole="radio"
@@ -365,6 +375,8 @@ export function ChoresScreen({
                     </View>
 
                     <Pressable
+                      // [BUTTON: Delete list] Deletes the whole list and its chores, after asking.
+                      // Goes to: handleDeleteList -> useChores.removeList -> deleteChoreList -> DELETE /chores/:listId
                       accessibilityLabel={`Delete list ${list.title}`}
                       accessibilityRole="button"
                       hitSlop={8}
@@ -399,6 +411,8 @@ export function ChoresScreen({
                 const selected = choice.key === selectedChoice.key;
                 return (
                   <Pressable
+                    // [BUTTON: New list: who is it for] Me / a roommate / Whole house: who the new list belongs to.
+                    // Goes to: setChoiceKey (this screen only; used by handleCreateList)
                     key={choice.key}
                     accessibilityRole="button"
                     accessibilityState={{ selected }}
@@ -411,6 +425,8 @@ export function ChoresScreen({
               })}
             </View>
             <Pressable
+              // [BUTTON: Create list] Creates the new chore list.
+              // Goes to: handleCreateList -> useChores.createList -> createChoreList -> POST /conversations/:code/chores
               accessibilityRole="button"
               disabled={creating}
               onPress={handleCreateList}
