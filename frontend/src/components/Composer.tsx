@@ -55,7 +55,9 @@ export function Composer({ onSend, sending, onAttach, uploading }: Props) {
     }
   }
 
+  // 📎 button: pick any allowed file (PDF, text, images). Builds a PickedFile and hands it to upload().
   async function handleAttach() {
+    // Ignore taps while an upload is already running, so two uploads can't race.
     if (uploading) return;
     setError(null);
 
@@ -73,6 +75,8 @@ export function Composer({ onSend, sending, onAttach, uploading }: Props) {
     await upload({ uri: asset.uri, name: asset.name, mimeType, sizeBytes });
   }
 
+  // Photo button: pick from the photo library. Same hand-off to upload() as handleAttach, but the size
+  // and type are read from the actual image data (see below).
   async function handlePickPhoto() {
     if (uploading) return;
     setError(null);
@@ -93,6 +97,7 @@ export function Composer({ onSend, sending, onAttach, uploading }: Props) {
     const blob = await (await fetch(asset.uri)).blob();
     const sizeBytes = blob.size;
     const mimeType = blob.type || asset.mimeType || 'image/jpeg';
+    // Library photos can lack a file name, so make one up from the time and type.
     const name = asset.fileName ?? `photo-${Date.now()}.${mimeType.split('/')[1] ?? 'jpg'}`;
     await upload({ uri: asset.uri, name, mimeType, sizeBytes });
   }

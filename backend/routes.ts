@@ -169,6 +169,7 @@ export function authenticated(
       return;
     }
 
+    // Hash the presented token and look it up; unexpired session rows resolve to their user.
     const hashedToken = tokenHash(bearer[1]);
     const result = await pool.query<AuthUser>(
       `SELECT u.id, u.display_name AS username
@@ -195,6 +196,8 @@ export function authenticated(
  * @returns A promise that resolves to the newly created session token
  */
 async function createSession(pool: Pool, userId: string): Promise<string> {
+  // The raw token is returned to the client once; only its SHA-256 hash is stored, so a database
+  // leak does not expose usable tokens.
   const token = randomBytes(32).toString('base64url');
   await pool.query(
     `INSERT INTO user_sessions (user_id, token_hash, expires_at)
@@ -479,6 +482,8 @@ export function registerRoutes(app: Express, pool: Pool): void {
       return;
     }
 
+    // Never trust the client's claim of who they are: the Firebase token's signature, issuer and
+    // audience are checked server-side. Any failure (bad, expired, wrong project) is a plain 401.
     let identity;
     try {
       identity = await verifyFirebaseIdToken(body.idToken);
@@ -487,12 +492,15 @@ export function registerRoutes(app: Express, pool: Pool): void {
       return;
     }
 
+    // Returning users are matched by Firebase uid (stable), not email or name (both can change).
     const existing = await pool.query<{ id: string; username: string }>(
       `SELECT id, display_name AS username FROM users WHERE firebase_uid = $1`,
       [identity.uid]
     );
     let user = existing.rows[0];
 
+    // First Google login: create the account. There is no password_hash, so this user can only
+    // sign in through Google. Username/password accounts store firebase_uid as NULL.
     if (!user) {
       // display_name must be unique (case-insensitive) and at most 50 characters.
       const base = (identity.name ?? identity.email?.split('@')[0] ?? 'user').trim().slice(0, 44) || 'user';
@@ -522,9 +530,11 @@ export function registerRoutes(app: Express, pool: Pool): void {
       }
     }
 
+    // From here on the client uses this app session token (same as password login), not the Firebase one.
     response.json({ user, token: await createSession(pool, user.id) });
   }));
 
+  // Logout: deleting the session row invalidates the token immediately.
   app.delete('/sessions', authenticated(pool, async (request, response) => {
     await pool.query('DELETE FROM user_sessions WHERE token_hash = $1', [request.sessionTokenHash]);
     response.status(204).end();

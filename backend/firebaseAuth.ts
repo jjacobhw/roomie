@@ -17,6 +17,8 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<FirebaseId
   const projectId = process.env.FIREBASE_PROJECT_ID;
   if (!projectId) throw new Error('FIREBASE_PROJECT_ID is not set');
 
+  // jwtVerify checks the RS256 signature against Google's published keys (fetched and cached by
+  // JWKS), the expiry, and that the token was minted by and for this Firebase project. It throws otherwise.
   const { payload } = await jwtVerify(idToken, JWKS, {
     issuer: `https://securetoken.google.com/${projectId}`,
     audience: projectId,
@@ -24,6 +26,8 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<FirebaseId
   });
   if (typeof payload.sub !== 'string' || payload.sub === '') throw new Error('Token has no subject');
 
+  // `sub` is the Firebase uid, stored in users.firebase_uid. Name/email/picture are optional
+  // profile claims, so keep only non-empty strings.
   const str = (v: unknown) => (typeof v === 'string' && v !== '' ? v : undefined);
   return { uid: payload.sub, name: str(payload.name), email: str(payload.email), picture: str(payload.picture) };
 }

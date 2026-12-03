@@ -17,8 +17,11 @@ import {
   presignUpload,
 } from './storage.ts';
 
+// Largest file we accept (10 MB). Checked when the upload slot is requested and again, as an exact
+// match, when the upload is confirmed.
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
+// Allowlist of MIME types. Anything else is rejected with a 415 before a URL is signed.
 export const ALLOWED_CONTENT_TYPES = new Set([
   'image/jpeg',
   'image/png',
@@ -29,6 +32,7 @@ export const ALLOWED_CONTENT_TYPES = new Set([
   'text/plain',
 ]);
 
+// Attachment ids are UUIDs; checking the shape first avoids sending garbage ids to Postgres.
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Keep only the final path segment and drop control characters; the name is
@@ -38,6 +42,9 @@ function cleanFileName(raw: string): string {
   return base.replace(/[\u0000-\u001f\u007f]/g, '').trim();
 }
 
+// One row of the `attachments` table, with columns renamed to camelCase by ATTACHMENT_COLUMNS.
+// sizeBytes is a string because Postgres returns bigint columns as strings.
+// status: 'pending' = upload URL issued, file not yet verified; 'complete' = file confirmed in storage.
 interface AttachmentRow {
   id: string;
   fileName: string;
@@ -48,6 +55,7 @@ interface AttachmentRow {
   completedAt: Date | null;
 }
 
+// Shared SELECT list (table alias `a`) so every query returns the same AttachmentRow shape.
 const ATTACHMENT_COLUMNS = `a.id,
        a.file_name AS "fileName",
        a.content_type AS "contentType",
@@ -70,12 +78,16 @@ function present(row: AttachmentRow) {
 }
 
 export function registerUploadRoutes(app: Express, pool: Pool): void {
+  // Step 1: the client asks for permission to upload one file. We validate the request, check the
+  // caller belongs to the household, and reply with a short-lived signed URL. No file bytes arrive here.
   app.post('/conversations/:inviteCode/attachments', authenticated(pool, async (request, response) => {
+    // Without a configured bucket nothing below can work, so say so up front.
     if (!isStorageConfigured()) {
       response.status(503).json({ error: 'File uploads are not configured on this server.' });
       return;
     }
 
+    // Request body is untrusted: check the types of every field before using any of them.
     const body: unknown = request.body;
     if (
       !isRecord(body)
@@ -100,6 +112,7 @@ export function registerUploadRoutes(app: Express, pool: Pool): void {
       });
       return;
     }
+    // The declared size gets signed into the URL, so storage will refuse an upload of any other length.
     const sizeBytes = body.sizeBytes;
     if (!Number.isInteger(sizeBytes) || sizeBytes < 1 || sizeBytes > MAX_ATTACHMENT_BYTES) {
       response.status(413).json({
@@ -108,6 +121,7 @@ export function registerUploadRoutes(app: Express, pool: Pool): void {
       return;
     }
 
+    // Only members of the household may upload into it (404 if it doesn't exist, 403 if not a member).
     const inviteCode = routeParam(request, 'inviteCode');
     const access = await getConversationAccess(pool, inviteCode, request.authUser.id);
     if (access !== 'member') {
@@ -117,6 +131,7 @@ export function registerUploadRoutes(app: Express, pool: Pool): void {
       return;
     }
 
+    // The storage key is generated here, never taken from the client, so users can't choose or overwrite paths.
     const attachmentId = randomUUID();
     const objectKey = `attachments/${attachmentId}`;
     // Sign first: if storage is misconfigured we fail before leaving an orphaned 'pending' row.
@@ -128,6 +143,8 @@ export function registerUploadRoutes(app: Express, pool: Pool): void {
       response.status(502).json({ error: 'File storage is unavailable. Please try again later.' });
       return;
     }
+    // Record the file as 'pending'. household_id comes from the invite code via the SELECT, and the row
+    // stays pending until the client confirms the upload in step 3.
     await pool.query(
       `INSERT INTO attachments (id, household_id, uploader_id, object_key, file_name, content_type, size_bytes)
        SELECT $2, h.id, $3, $4, $5, $6, $7
@@ -147,6 +164,8 @@ export function registerUploadRoutes(app: Express, pool: Pool): void {
     });
   }));
 
+  // Step 3: the client says "I've uploaded it". We don't take its word for it: we ask storage whether the
+  // object exists and has the declared size, and only then flip the row to 'complete'.
   app.post('/attachments/:attachmentId/complete', authenticated(pool, async (request, response) => {
     const attachmentId = routeParam(request, 'attachmentId');
     if (!UUID_PATTERN.test(attachmentId)) {
@@ -161,15 +180,19 @@ export function registerUploadRoutes(app: Express, pool: Pool): void {
       [attachmentId]
     );
     const attachment = found.rows[0];
+    // Only the uploader can confirm. Someone else's id gets the same 404 as a missing one,
+    // so ids can't be probed.
     if (!attachment || attachment.uploaderId !== request.authUser.id) {
       response.status(404).json({ error: 'Attachment not found.' });
       return;
     }
+    // Idempotent: confirming twice (e.g. a retry after a dropped response) just returns the same result.
     if (attachment.status === 'complete') {
       response.json({ attachment: present(attachment) });
       return;
     }
 
+    // Ask storage (HEAD request) how big the uploaded object is; null means nothing was uploaded.
     let storedSize: number | null;
     try {
       storedSize = await objectSize(attachment.objectKey);
@@ -202,6 +225,8 @@ export function registerUploadRoutes(app: Express, pool: Pool): void {
   }));
 
   // Short-lived download link, for members of the attachment's household only.
+  // The JOIN on household_members is what enforces that: non-members match no row and get a 404.
+  // Pending (unverified) uploads are never downloadable.
   app.get('/attachments/:attachmentId', authenticated(pool, async (request, response) => {
     const attachmentId = routeParam(request, 'attachmentId');
     if (!UUID_PATTERN.test(attachmentId)) {
