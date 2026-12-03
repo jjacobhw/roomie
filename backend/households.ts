@@ -1,25 +1,18 @@
-/*
-  Roomie households: create, join, read and send messages.
-
-  NEW FILE, added so the frontend's messaging screens can talk to a real server.
-
-  Why this exists next to texting.ts: the queries in texting.ts (createConversation,
-  joinConversation, sendMessage, ...) use tables and columns that aren't in
-  database/migrations/001_init.sql (a `conversations` table, `users(name, password)`), so they
-  can't run against the real database. These functions do the same jobs against the actual
-  schema: users, households, household_members and posts.
-    - A "conversation" in texting.ts is a household here (invite_code is the join code).
-    - A "message" is a row in `posts`.
-    - texting.ts is untouched; its functions are simply not used by the server.
-
-  Rules enforced here (the frontend relies on them):
-    - one household per user (also backed by the one_household_per_user index)
-    - invite codes: 6 characters from A-Z/2-9 (no 0/O/1/I), compared case-insensitively
-    - messages: trimmed, 1 to 2000 characters (the CHECK on posts.body), members only
-    - 3-second cooldown per sender, kept in memory (resets if the server restarts)
-
-  Users are looked up by display_name, since there's no login yet (Sprint 1 hardcodes names).
-  Expected failures throw HttpError and server.ts turns them into the right status code.
+/**
+ * Roomie Households API
+ *
+ * Provides functions for creating households, joining households, and reading or
+ * sending household messages using the PostgreSQL users, households,
+ * household_members, and posts tables.
+ *
+ * Users are resolved from display_name. Invite codes are six characters from
+ * A-Z/2-9, without 0/O/1/I, and are matched case-insensitively. Each user may
+ * belong to only one household. Messages are trimmed, limited to 2000
+ * characters, restricted to household members, and subject to a three-second
+ * per-sender cooldown kept in memory.
+ *
+ * Expected validation and authorization failures throw HttpError.
+ * Austin LaMarche
  */
 import { randomInt } from 'node:crypto';
 import type { Pool } from 'pg';
@@ -29,6 +22,12 @@ export class HttpError extends Error {
     status: number;
     retryAfterMs?: number;
 
+    /**
+     * Creates an expected HTTP failure carrying the status and optional retry delay.
+     * @param status The HTTP status code to return.
+     * @param message The error message to expose.
+     * @param retryAfterMs Optional cooldown duration for HTTP 429 responses.
+     */
     constructor(status: number, message: string, retryAfterMs?: number) {
         super(message);
         this.name = 'HttpError';
@@ -56,6 +55,10 @@ const PG_UNIQUE_VIOLATION = '23505';
 // When each user last sent a message. In memory is fine: it only needs to outlive 3 seconds.
 const lastSentAt = new Map<string, number>();
 
+/**
+ * Generates a new six-character household invite code.
+ * @returns A random invite code containing only the allowed unambiguous characters.
+ */
 function generateInviteCode(): string {
     let code = '';
     for (let i = 0; i < INVITE_CODE_LENGTH; i++) {
@@ -64,12 +67,24 @@ function generateInviteCode(): string {
     return code;
 }
 
+/**
+ * Determines whether a database error is a PostgreSQL unique constraint violation.
+ * @param error The error returned by PostgreSQL.
+ * @param constraint Optional constraint name that must also match.
+ * @returns True when the error is a unique violation for the optional constraint.
+ */
 function isUniqueViolation(error: unknown, constraint?: string): boolean {
     const e = error as { code?: string; constraint?: string };
     return e?.code === PG_UNIQUE_VIOLATION && (constraint === undefined || e.constraint === constraint);
 }
 
-// Display names aren't unique in the schema; the oldest account with that name wins.
+/**
+ * Resolves a display name to the oldest matching user account.
+ * @param pool The PostgreSQL connection pool.
+ * @param username The display name to resolve.
+ * @returns A promise that resolves to the matching user ID.
+ * @throws HttpError with status 404 when no account has the display name.
+ */
 async function findUserId(pool: Pool, username: string): Promise<string> {
     const result = await pool.query<{ id: string }>(
         'SELECT id FROM users WHERE display_name = $1 ORDER BY created_at, id LIMIT 1',
@@ -81,7 +96,13 @@ async function findUserId(pool: Pool, username: string): Promise<string> {
     return result.rows[0].id;
 }
 
-// Codes are compared case-insensitively, so "abc234" finds "ABC234".
+/**
+ * Resolves a household invite code without regard to letter case.
+ * @param pool The PostgreSQL connection pool.
+ * @param inviteCode The invite code to look up.
+ * @returns A promise that resolves to the matching household ID.
+ * @throws HttpError with status 404 when the invite code does not exist.
+ */
 async function findHouseholdId(pool: Pool, inviteCode: string): Promise<string> {
     const result = await pool.query<{ id: string }>(
         'SELECT id FROM households WHERE upper(invite_code) = upper($1)',
@@ -93,6 +114,12 @@ async function findHouseholdId(pool: Pool, inviteCode: string): Promise<string> 
     return result.rows[0].id;
 }
 
+/**
+ * Finds the household currently containing a user.
+ * @param pool The PostgreSQL connection pool.
+ * @param userId The ID of the user to look up.
+ * @returns A promise that resolves to the household ID, or null if the user has no household.
+ */
 async function householdOf(pool: Pool, userId: string): Promise<string | null> {
     const result = await pool.query<{ household_id: string }>(
         'SELECT household_id FROM household_members WHERE user_id = $1',
@@ -103,7 +130,11 @@ async function householdOf(pool: Pool, userId: string): Promise<string | null> {
 
 /**
  * Create a household owned by the user and return its invite code.
- * Fails with 409 if the user is already in a household (one household per user).
+ * @param pool The PostgreSQL connection pool.
+ * @param username The display name of the user creating the household.
+ * @returns A promise that resolves to the new household's invite code.
+ * @throws HttpError with status 404 when no user account has the display name.
+ * @throws HttpError with status 409 when the user is already in a household.
  */
 export async function createHousehold(pool: Pool, username: string): Promise<string> {
     const userId = await findUserId(pool, username);
@@ -147,6 +178,12 @@ export async function createHousehold(pool: Pool, username: string): Promise<str
 /**
  * Add the user to the household with this invite code.
  * Joining the household you are already in is fine; joining a second one is a 409.
+ * @param pool The PostgreSQL connection pool.
+ * @param username The display name of the user joining the household.
+ * @param inviteCode The household invite code, matched case-insensitively.
+ * @returns A promise that resolves after the membership is created or confirmed.
+ * @throws HttpError with status 404 when the user or household does not exist.
+ * @throws HttpError with status 409 when the user already belongs to a different household.
  */
 export async function joinHousehold(pool: Pool, username: string, inviteCode: string): Promise<void> {
     const userId = await findUserId(pool, username);
@@ -173,6 +210,10 @@ export async function joinHousehold(pool: Pool, username: string, inviteCode: st
 
 /**
  * All messages in the household, oldest first.
+ * @param pool The PostgreSQL connection pool.
+ * @param inviteCode The household invite code, matched case-insensitively.
+ * @returns A promise that resolves to the household's messages ordered oldest first.
+ * @throws HttpError with status 404 when the invite code does not exist.
  */
 export async function listMessages(pool: Pool, inviteCode: string): Promise<HouseholdMessage[]> {
     const householdId = await findHouseholdId(pool, inviteCode);
@@ -192,6 +233,15 @@ export async function listMessages(pool: Pool, inviteCode: string): Promise<Hous
 
 /**
  * Save a message from a household member, enforcing the per-sender cooldown.
+ * @param pool The PostgreSQL connection pool.
+ * @param username The display name of the message sender.
+ * @param inviteCode The household invite code, matched case-insensitively.
+ * @param messageText The message body to trim and validate before saving.
+ * @returns A promise that resolves to the saved message and its database-generated fields.
+ * @throws HttpError with status 404 when the user or household does not exist.
+ * @throws HttpError with status 403 when the user is not a member of the household.
+ * @throws HttpError with status 400 when the trimmed message is empty or longer than 2000 characters.
+ * @throws HttpError with status 429 when the sender's three-second cooldown is still active.
  */
 export async function sendHouseholdMessage(
     pool: Pool,
