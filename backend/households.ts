@@ -12,7 +12,6 @@
  * per-sender cooldown kept in memory.
  *
  * Expected validation and authorization failures throw HttpError.
- * Austin LaMarche
  */
 import { randomInt } from 'node:crypto';
 import type { Pool } from 'pg';
