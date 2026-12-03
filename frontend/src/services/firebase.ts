@@ -11,6 +11,7 @@ const firebaseConfig = {
 
 export const FIREBASE_CONFIGURED = Boolean(firebaseConfig.apiKey && firebaseConfig.projectId);
 
+// Lazily initializes Firebase once and reuses the instance, so it is safe to call repeatedly.
 export function firebaseAuth() {
   const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
   return getAuth(app);

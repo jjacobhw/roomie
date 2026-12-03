@@ -11,6 +11,7 @@ export function useGoogleSignIn(): { available: boolean; start: () => Promise<st
         return await result.user.getIdToken();
       } catch (e) {
         const code = (e as { code?: string })?.code;
+        // Closing the popup is a cancel, not an error: return null so the UI shows nothing.
         if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return null;
         throw e;
       }

@@ -14,12 +14,15 @@ export function useGoogleSignIn(): { available: boolean; start: () => Promise<st
     iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID,
     androidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID,
   });
+  // promptAsync() only opens the browser; the result arrives later via `response`. `pending` holds
+  // the promise from start() so the effect below can settle it when that response comes in.
   const pending = useRef<{ resolve: (t: string | null) => void; reject: (e: unknown) => void } | null>(null);
 
   useEffect(() => {
     if (!response || !pending.current) return;
     const { resolve, reject } = pending.current;
     if (response.type === 'success') {
+      // Google's token isn't accepted by our backend; sign in to Firebase with it and use Firebase's token.
       const googleIdToken = response.params.id_token;
       signInWithCredential(firebaseAuth(), GoogleAuthProvider.credential(googleIdToken))
         .then((result) => result.user.getIdToken())

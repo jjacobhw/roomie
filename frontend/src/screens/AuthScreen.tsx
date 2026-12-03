@@ -45,6 +45,8 @@ export function AuthScreen({ onAuthenticated }: Props) {
   // In fake-data mode there's no Firebase, so the button signs in a fake Google user.
   const googleEnabled = USING_MOCK || (FIREBASE_CONFIGURED && google.available);
 
+  // Google flow: get a Firebase ID token from the platform-specific hook, then exchange it with our
+  // backend for a normal app session. A null token means the user closed the Google window.
   async function submitGoogle() {
     if (busy) return;
     setBusy(true);
